@@ -101,9 +101,9 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
   const [isSubmittingLeave, setIsSubmittingLeave] = useState<boolean>(false);
 
   // Leave Form state
-  const [leaveType, setLeaveType] = useState<'PL' | 'CL' | 'SL'>('CL');
-  const [startDate, setStartDate] = useState<string>('2026-11-10');
-  const [endDate, setEndDate] = useState<string>('2026-11-10');
+  const [leaveType, setLeaveType] = useState<'PL' | 'CL' | 'SL' | 'LWP'>('PL');
+  const [startDate, setStartDate] = useState<string>('2026-12-11');
+  const [endDate, setEndDate] = useState<string>('2026-12-11');
   const [leaveReason, setLeaveReason] = useState<string>('');
   const [isHalfDay, setIsHalfDay] = useState<boolean>(false);
   const [leaveAppliedSuccess, setLeaveAppliedSuccess] = useState<boolean>(false);
@@ -144,7 +144,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
         let rawList: any[] = res.data || [];
 
         // If user is client admin or manager, ensure their own employee record exists
-        if (user && ['client_admin', 'client_manager', 'hr_admin'].includes(user.role)) {
+        if (user && ['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(user.role)) {
           const hasMatch = rawList.some(e => 
             (user.employeeId && e.id === user.employeeId) ||
             (user.email && e.email?.toLowerCase() === user.email.toLowerCase())
@@ -256,6 +256,20 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
   }));
   const assignedLocation = currentEmp ? (activeLocations.find(l => l.id === currentEmp.workLocationId) || activeLocations[0]) : undefined;
   const policy = clientPolicy;
+
+  const supportedLeaveTypes = useMemo(() => {
+    const raw = (policy as any)?.leaveTypesSupported || (policy as any)?.leave_types_supported;
+    if (Array.isArray(raw) && raw.length > 0) {
+      return raw as ('PL' | 'CL' | 'SL' | 'LWP')[];
+    }
+    return ['PL', 'CL', 'SL', 'LWP'] as ('PL' | 'CL' | 'SL' | 'LWP')[];
+  }, [policy]);
+
+  useEffect(() => {
+    if (supportedLeaveTypes.length > 0 && !supportedLeaveTypes.includes(leaveType)) {
+      setLeaveType(supportedLeaveTypes[0]);
+    }
+  }, [supportedLeaveTypes, leaveType]);
 
   // Real-time Geofence distance calculation against assigned work location
   const geofenceEval = useMemo(() => {
@@ -1104,10 +1118,18 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
                       onChange={(e) => setLeaveType(e.target.value as any)}
                       className="w-full p-2.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface focus:outline-primary"
                     >
-                      <option value="CL">Casual Leave (CL)</option>
-                      <option value="PL">Privilege Leave (PL)</option>
-                      <option value="SL">Sick Leave (SL)</option>
-                      <option value="LWP">Leave Without Pay (LWP)</option>
+                      {supportedLeaveTypes.includes('PL') && (
+                        <option value="PL">Paid / Privilege Leave (PL)</option>
+                      )}
+                      {supportedLeaveTypes.includes('CL') && (
+                        <option value="CL">Casual Leave (CL)</option>
+                      )}
+                      {supportedLeaveTypes.includes('SL') && (
+                        <option value="SL">Sick Leave (SL)</option>
+                      )}
+                      {supportedLeaveTypes.includes('LWP') && (
+                        <option value="LWP">Leave Without Pay (LWP)</option>
+                      )}
                     </select>
                   </div>
 

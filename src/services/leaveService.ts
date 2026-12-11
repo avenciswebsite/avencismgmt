@@ -9,6 +9,7 @@
 
 import { supabase } from '../lib/supabase';
 import { isMockMode } from './serviceConfig';
+import { enrichRowsWithEmployeeInfo } from './employeeLookupHelper';
 import {
   ServiceResponse,
   LeaveBalanceRow,
@@ -329,7 +330,8 @@ export const leaveService = {
         return errorResponse(handleSupabaseError(error, 'leaveService.getLeaveRequests'));
       }
 
-      return successResponse(data || []);
+      const enriched = await enrichRowsWithEmployeeInfo(data || [], callerScope);
+      return successResponse(enriched as any);
     } catch (err) {
       return errorResponse(handleSupabaseError(err, 'leaveService.getLeaveRequests'));
     }

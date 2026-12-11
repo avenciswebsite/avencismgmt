@@ -8,6 +8,7 @@
 
 import { supabase } from '../lib/supabase';
 import { isMockMode } from './serviceConfig';
+import { enrichRowsWithEmployeeInfo } from './employeeLookupHelper';
 import {
   ServiceResponse,
   AttendanceEventRow,
@@ -756,7 +757,8 @@ export const attendanceService = {
         return errorResponse(handleSupabaseError(error, 'attendanceService.getRegularisationRequests'));
       }
 
-      return successResponse(data || []);
+      const enriched = await enrichRowsWithEmployeeInfo(data || [], callerScope);
+      return successResponse(enriched as any);
     } catch (err) {
       return errorResponse(handleSupabaseError(err, 'attendanceService.getRegularisationRequests'));
     }
@@ -771,6 +773,7 @@ export const attendanceService = {
     decision: {
       status: 'APPROVED' | 'REJECTED';
       reviewerId: string;
+      reviewerEmployeeId?: string;
       remarks?: string;
     },
     callerScope?: CallerScope
@@ -783,12 +786,14 @@ export const attendanceService = {
       return errorResponse(createPermissionError('Access Denied: Only managers and administrators may review attendance regularisations.'));
     }
 
+    const reviewerEmpId = decision.reviewerEmployeeId || callerScope?.employeeId;
+
     if (isMockMode()) {
       const correction = store.getCorrections().find(c => c.id === id);
       if (!correction) return errorResponse(createNotFoundError('Regularisation Request', id));
 
       // 2. Anti-Self-Approval Enforcement Check
-      if (correction.employeeId === decision.reviewerId) {
+      if (correction.employeeId === decision.reviewerId || (reviewerEmpId && correction.employeeId === reviewerEmpId)) {
         return errorResponse(
           createPermissionError('Corporate Governance Violation: Employees cannot approve their own regularisation requests.')
         );
@@ -829,7 +834,7 @@ export const attendanceService = {
       }
 
       // Anti-Self-Approval Enforcement Check
-      if (existingCorr.employee_id === decision.reviewerId) {
+      if (existingCorr.employee_id === decision.reviewerId || (reviewerEmpId && existingCorr.employee_id === reviewerEmpId)) {
         return errorResponse(
           createPermissionError('Corporate Governance Violation: Employees cannot approve their own regularisation requests.')
         );

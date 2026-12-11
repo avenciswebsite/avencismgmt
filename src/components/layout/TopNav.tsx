@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { useModule } from '../../context/ModuleContext';
 import { useTaskData } from '../../modules/task-management/context/TaskDataContext';
+import { attendanceService } from '../../services/attendanceService';
+import { leaveService } from '../../services/leaveService';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { 
   Building2, 
@@ -19,8 +21,20 @@ import {
   Clock,
   Plus,
   Globe,
-  Layers
+  Layers,
+  Home,
+  Calendar
 } from 'lucide-react';
+
+interface WfmNotificationItem {
+  id: string;
+  badge: 'WFH' | 'PUNCH' | 'LEAVE';
+  title: string;
+  message: string;
+  createdAt: string;
+  deepLink: string;
+  isRead: boolean;
+}
 
 interface TopNavProps {
   onToggleMobileMenu?: () => void;
@@ -51,7 +65,170 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const isTaskModule = activeModule === 'task_performance';
-  const unreadNotifs = notifications.filter(n => !n.isRead);
+  const effectiveClientId = activeClientId || currentUser?.clientId || '';
+
+  const [wfmNotifications, setWfmNotifications] = useState<WfmNotificationItem[]>([]);
+  const [dismissedWfmIds, setDismissedWfmIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('avencis_dismissed_wfm_notifs');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const loadWfmNotifications = useCallback(async () => {
+    if (!currentUser || !effectiveClientId) {
+      setWfmNotifications([]);
+      return;
+    }
+
+    const scope = {
+      role: currentUser.role,
+      clientId: currentUser.clientId || effectiveClientId,
+      employeeId: currentUser.employeeId,
+    };
+
+    const isReviewer = ['super_admin', 'client_admin', 'hr_admin', 'client_manager', 'location_manager'].includes(
+      currentUser.role
+    );
+
+    const items: WfmNotificationItem[] = [];
+
+    try {
+      if (isReviewer) {
+        const [corrRes, leaveRes] = await Promise.all([
+          attendanceService.getRegularisationRequests({ clientId: effectiveClientId, status: 'PENDING' }, scope),
+          leaveService.getLeaveRequests({ clientId: effectiveClientId, status: 'PENDING' }, scope),
+        ]);
+
+        if (corrRes.success && corrRes.data) {
+          corrRes.data
+            .filter((c: any) => !currentUser.employeeId || c.employee_id !== currentUser.employeeId)
+            .forEach((c: any) => {
+              const rawReason = c.reason || '';
+              const isWfh = rawReason.includes('[WORK_FROM_HOME]') || rawReason.includes('[WFH]');
+              const cleanReason = rawReason.replace('[WORK_FROM_HOME]', '').replace('[WFH]', '').trim();
+              const empName = c.employee_name || c.employeeName || 'Staff Member';
+              const empCode = c.employee_code || c.employeeCode ? ` (${c.employee_code || c.employeeCode})` : '';
+
+              items.push({
+                id: `wfm-corr-${c.id}`,
+                badge: isWfh ? 'WFH' : 'PUNCH',
+                title: isWfh ? 'Work From Home Request' : 'Attendance Regularisation',
+                message: `${empName}${empCode} requested ${isWfh ? 'WFH' : 'regularisation'} for ${c.date}${
+                  cleanReason ? `: "${cleanReason}"` : ''
+                }`,
+                createdAt: c.created_at || new Date().toISOString(),
+                deepLink: `/workspace/${effectiveClientId}/attendance/regularisations`,
+                isRead: false,
+              });
+            });
+        }
+
+        if (leaveRes.success && leaveRes.data) {
+          leaveRes.data
+            .filter((l: any) => !currentUser.employeeId || l.employee_id !== currentUser.employeeId)
+            .forEach((l: any) => {
+              const empName = l.employee_name || l.employeeName || 'Staff Member';
+              const empCode = l.employee_code || l.employeeCode ? ` (${l.employee_code || l.employeeCode})` : '';
+              items.push({
+                id: `wfm-leave-${l.id}`,
+                badge: 'LEAVE',
+                title: `Pending Leave Request (${l.leave_type})`,
+                message: `${empName}${empCode} • ${l.start_date} to ${l.end_date} (${l.total_days}d)`,
+                createdAt: l.created_at || new Date().toISOString(),
+                deepLink: `/workspace/${effectiveClientId}/leaves`,
+                isRead: false,
+              });
+            });
+        }
+      } else if (currentUser.employeeId) {
+        const [corrRes, leaveRes] = await Promise.all([
+          attendanceService.getRegularisationRequests(
+            { clientId: effectiveClientId, employeeId: currentUser.employeeId },
+            scope
+          ),
+          leaveService.getLeaveRequests({ clientId: effectiveClientId, employeeId: currentUser.employeeId }, scope),
+        ]);
+
+        if (corrRes.success && corrRes.data) {
+          corrRes.data
+            .filter((c: any) => ['APPROVED', 'REJECTED'].includes((c.status || '').toUpperCase()))
+            .slice(0, 5)
+            .forEach((c: any) => {
+              const rawReason = c.reason || '';
+              const isWfh = rawReason.includes('[WORK_FROM_HOME]') || rawReason.includes('[WFH]');
+              const status = (c.status || '').toUpperCase();
+              const id = `wfm-self-corr-${c.id}-${status}`;
+              items.push({
+                id,
+                badge: isWfh ? 'WFH' : 'PUNCH',
+                title: `${isWfh ? 'WFH Request' : 'Regularisation'} ${status}`,
+                message: `Your request for ${c.date} was ${status.toLowerCase()}${
+                  c.manager_remarks ? ` (${c.manager_remarks})` : ''
+                }.`,
+                createdAt: c.reviewed_at || c.created_at || new Date().toISOString(),
+                deepLink: '/portal/regularisations',
+                isRead: dismissedWfmIds.includes(id),
+              });
+            });
+        }
+
+        if (leaveRes.success && leaveRes.data) {
+          leaveRes.data
+            .filter((l: any) => ['APPROVED', 'REJECTED'].includes((l.status || '').toUpperCase()))
+            .slice(0, 5)
+            .forEach((l: any) => {
+              const status = (l.status || '').toUpperCase();
+              const id = `wfm-self-leave-${l.id}-${status}`;
+              items.push({
+                id,
+                badge: 'LEAVE',
+                title: `Leave Request ${status} (${l.leave_type})`,
+                message: `Your ${l.start_date} to ${l.end_date} leave was ${status.toLowerCase()}.`,
+                createdAt: l.reviewed_at || l.created_at || new Date().toISOString(),
+                deepLink: '/portal/leaves',
+                isRead: dismissedWfmIds.includes(id),
+              });
+            });
+        }
+      }
+    } catch (err) {
+      console.warn('[TopNav] Could not load WFM notifications:', err);
+    }
+
+    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    setWfmNotifications(items);
+  }, [currentUser, effectiveClientId, dismissedWfmIds]);
+
+  useEffect(() => {
+    loadWfmNotifications();
+    const timer = setInterval(loadWfmNotifications, 30000);
+    return () => clearInterval(timer);
+  }, [loadWfmNotifications, location.pathname]);
+
+  const combinedNotifications = useMemo(() => {
+    const taskItems = notifications.map(n => ({
+      id: n.id,
+      badge: 'TASK' as const,
+      title: n.title,
+      message: n.message,
+      createdAt: n.createdAt,
+      deepLink: n.deepLink || '/tasks/overview',
+      isRead: n.isRead,
+      source: 'task' as const,
+    }));
+    const wfmItems = wfmNotifications.map(n => ({
+      ...n,
+      source: 'wfm' as const,
+    }));
+    return [...wfmItems, ...taskItems].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [wfmNotifications, notifications]);
+
+  const unreadNotifs = combinedNotifications.filter(n => !n.isRead);
 
   const handleSelectClient = (clientId: string) => {
     switchClient(clientId);
@@ -289,7 +466,7 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
           </button>
         )}
         {/* Manager Portal / Workspace Quick Switch */}
-        {['client_admin', 'client_manager', 'hr_admin'].includes(currentUser?.role || '') && (
+        {['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(currentUser?.role || '') && (
           location.pathname.startsWith('/portal') ? (
             <button
               onClick={() => navigate(`/workspace/${activeClientId || currentUser?.clientId || ''}`)}
@@ -324,7 +501,13 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
         {/* Notifications Icon with dropdown */}
         <div className="relative">
           <button
-            onClick={() => setShowNotifications(!showNotifications)}
+            onClick={() => {
+              const nextState = !showNotifications;
+              setShowNotifications(nextState);
+              if (nextState) {
+                loadWfmNotifications();
+              }
+            }}
             className="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low transition-colors"
             title="System Notifications"
           >
@@ -337,43 +520,73 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-elevated border border-surface-container-high p-3.5 z-50">
+            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-elevated border border-surface-container-high p-3.5 z-50">
               <div className="flex items-center justify-between pb-2 border-b border-surface-container-high text-xs font-bold text-primary">
                 <span>System Notifications</span>
                 <span className="text-[10px] text-on-surface-variant font-normal">
-                  {unreadNotifs.length > 0 ? `${unreadNotifs.length} Unread` : 'All Caught Up'}
+                  {unreadNotifs.length > 0 ? `${unreadNotifs.length} Action / Unread` : 'All Caught Up'}
                 </span>
               </div>
-              {notifications.length === 0 ? (
+              {combinedNotifications.length === 0 ? (
                 <div className="py-6 text-center text-xs text-on-surface-variant">
                   <Bell className="w-6 h-6 mx-auto mb-2 opacity-30 text-primary" />
                   <p className="font-semibold text-on-surface">No new notifications</p>
                   <p className="text-[10px] text-on-surface-variant mt-0.5">
-                    Task assignments, approvals, KPI alerts, and escalations will appear here.
+                    WFH requests, attendance regularisations, leave approvals, and task alerts will appear here.
                   </p>
                 </div>
               ) : (
-                <div className="max-h-64 overflow-y-auto divide-y divide-surface-container-high mt-1">
-                  {notifications.slice(0, 10).map(n => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={async () => {
-                        await markNotificationRead(n.id);
-                        setShowNotifications(false);
-                        navigate(n.deepLink || '/tasks/overview');
-                      }}
-                      className={`w-full text-left py-2.5 px-1.5 hover:bg-surface-container-low rounded transition-colors ${
-                        n.isRead ? 'opacity-70' : ''
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-primary">{n.title}</div>
-                      <div className="text-[11px] text-on-surface-variant line-clamp-2">{n.message}</div>
-                      <div className="text-[10px] text-on-surface-variant mt-0.5">
-                        {new Date(n.createdAt).toLocaleString()}
-                      </div>
-                    </button>
-                  ))}
+                <div className="max-h-72 overflow-y-auto divide-y divide-surface-container-high mt-1">
+                  {combinedNotifications.slice(0, 12).map(n => {
+                    const badgeStyle =
+                      n.badge === 'WFH'
+                        ? 'bg-blue-100 text-blue-800 border-blue-200'
+                        : n.badge === 'PUNCH'
+                        ? 'bg-amber-100 text-amber-800 border-amber-200'
+                        : n.badge === 'LEAVE'
+                        ? 'bg-purple-100 text-purple-800 border-purple-200'
+                        : 'bg-surface-container-high text-primary border-surface-container-highest';
+
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={async () => {
+                          if (n.source === 'task') {
+                            await markNotificationRead(n.id);
+                          } else if (currentUser?.role === 'employee') {
+                            const updated = Array.from(new Set([...dismissedWfmIds, n.id]));
+                            setDismissedWfmIds(updated);
+                            try {
+                              localStorage.setItem('avencis_dismissed_wfm_notifs', JSON.stringify(updated));
+                            } catch {
+                              // Ignore storage quota errors
+                            }
+                          }
+                          setShowNotifications(false);
+                          navigate(n.deepLink || '/workspace/overview');
+                        }}
+                        className={`w-full text-left py-2.5 px-2 hover:bg-surface-container-low rounded-lg transition-colors ${
+                          n.isRead ? 'opacity-65' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {n.badge === 'WFH' && <Home className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                            {n.badge === 'LEAVE' && <Calendar className="w-3.5 h-3.5 text-purple-600 shrink-0" />}
+                            <span className="text-xs font-bold text-primary truncate">{n.title}</span>
+                          </div>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${badgeStyle}`}>
+                            {n.badge}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-on-surface-variant line-clamp-2 mt-0.5">{n.message}</div>
+                        <div className="text-[10px] text-on-surface-variant mt-1">
+                          {new Date(n.createdAt).toLocaleString()}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -419,7 +632,7 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
 
               {/* Actions */}
               <div className="space-y-1 text-xs">
-                {['client_admin', 'client_manager', 'hr_admin'].includes(currentUser?.role || '') && (
+                {['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(currentUser?.role || '') && (
                   <button
                     onClick={() => {
                       setShowUserDropdown(false);

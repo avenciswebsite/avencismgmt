@@ -101,7 +101,8 @@ export const AttendanceRegularisations: React.FC = () => {
         decisionModal.id,
         {
           status: decisionModal.action,
-          reviewerId: user.employeeId || user.id,
+          reviewerId: user.id,
+          reviewerEmployeeId: user.employeeId,
           remarks: remarks.trim() || `${decisionModal.action === 'APPROVED' ? 'Approved' : 'Rejected'} by ${user.fullName || 'Authorized Reviewer'}`,
         },
         callerScope
@@ -263,6 +264,7 @@ export const AttendanceRegularisations: React.FC = () => {
               .map((c: any) => {
               const empId = c.employeeId || c.employee_id;
               const empName = c.employeeName || c.employee_name || 'Staff Member';
+              const empCode = c.employeeCode || c.employee_code || '';
               const reqDate = c.date;
               const reqIn = c.requestedCheckIn || c.requested_check_in || c.requested_in_time || '--:--';
               const reqOut = c.requestedCheckOut || c.requested_check_out || c.requested_out_time || '--:--';
@@ -280,6 +282,11 @@ export const AttendanceRegularisations: React.FC = () => {
                   <div className="space-y-1.5 flex-1">
                     <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                       <span className="font-bold text-primary text-sm">{empName}</span>
+                      {empCode && (
+                        <span className="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-mono text-[10px] font-semibold">
+                          {empCode}
+                        </span>
+                      )}
                       {isWfh && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 flex items-center gap-1 shadow-2xs">
                           <Home className="w-3 h-3 text-blue-600" />

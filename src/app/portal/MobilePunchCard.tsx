@@ -138,7 +138,7 @@ export const MobilePunchCard: React.FC = () => {
       );
 
       // If user is a client admin or manager without an employee profile, auto-provision their profile
-      if (!matchedEmp && user && ['client_admin', 'client_manager', 'hr_admin'].includes(user.role)) {
+      if (!matchedEmp && user && ['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(user.role)) {
         const mgrRes = await employeeService.ensureManagerEmployeeProfile(user as any);
         if (mgrRes.success && mgrRes.data) {
           matchedEmp = mgrRes.data;

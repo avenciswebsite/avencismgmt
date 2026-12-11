@@ -231,7 +231,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
 
       if (locsRes.success && locsRes.data) {
-        setActiveLocations(locsRes.data.map(mapLocation));
+        const mappedLocs = locsRes.data.map(mapLocation);
+        setActiveLocations(mappedLocs);
+        const totalHeadcount = mappedLocs.reduce((sum, l) => sum + (Number(l.activeHeadcount) || 0), 0);
+        setActiveClient(prev => ({
+          ...prev,
+          employeeCount: totalHeadcount,
+          activeLocationsCount: mappedLocs.length,
+        }));
       } else {
         setActiveLocations([]);
       }

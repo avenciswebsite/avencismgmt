@@ -346,7 +346,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           /* Client Workspace Navigation */
           <>
             {/* Manager Self-Service Quick Access */}
-            {['client_admin', 'client_manager', 'hr_admin'].includes(currentUser?.role || '') && (
+            {['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(currentUser?.role || '') && (
               <div className="mb-2 pb-2 border-b border-white/10">
                 <div className="px-3 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-accent-light">
                   Manager Self-Service
