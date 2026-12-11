@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { employeeService } from '../../services/employeeService';
 import { policyService } from '../../services/policyService';
 import { leaveService } from '../../services/leaveService';
+import { PermanentWipeModal } from '../../components/common/PermanentWipeModal';
 import { 
   EmployeeRow, 
   SalaryStructureRow, 
@@ -41,12 +42,13 @@ import {
   Loader2,
   UserX,
   UserCheck,
-  RotateCcw
+  RotateCcw,
+  Trash2
 } from 'lucide-react';
 
 export const EmployeeProfileView: React.FC = () => {
   const { clientId: routeClientId, employeeId } = useParams<{ clientId?: string; employeeId: string }>();
-  const { activeClient, activeClientId } = useWorkspace();
+  const { activeClient, activeClientId, refreshWorkspace } = useWorkspace();
   const { currentUser } = useAuth();
   const navigate = useNavigate();
 
@@ -89,6 +91,9 @@ export const EmployeeProfileView: React.FC = () => {
   const canEditFinance = currentUser?.role === 'super_admin' || 
     currentUser?.role === 'client_admin' || 
     currentUser?.role === 'payroll_admin';
+
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const [showWipeModal, setShowWipeModal] = useState(false);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -512,6 +517,18 @@ export const EmployeeProfileView: React.FC = () => {
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reactivate Employee</span>
+                </button>
+              )}
+
+              {isSuperAdmin && employee.id !== userEmpId && (
+                <button
+                  type="button"
+                  onClick={() => setShowWipeModal(true)}
+                  title="Super Admin: Permanently Wipe Employee & All History"
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600 text-white rounded text-xs font-bold hover:bg-red-700 transition-colors shadow-sm cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Wipe History &amp; Delete</span>
                 </button>
               )}
             </>
@@ -1510,6 +1527,24 @@ export const EmployeeProfileView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Super Admin Permanent Employee & History Wipe Modal */}
+      {isSuperAdmin && employee && (
+        <PermanentWipeModal
+          isOpen={showWipeModal}
+          onClose={() => setShowWipeModal(false)}
+          target={{
+            employeeId: employee.id,
+            exactName: `${employee.first_name} ${employee.last_name}`.trim(),
+            email: employee.email,
+            subtitle: `ID: ${employee.employee_code} • ${employee.designation}`,
+          }}
+          onPurgeSuccess={() => {
+            refreshWorkspace();
+            handleBack();
+          }}
+        />
       )}
     </div>
   );

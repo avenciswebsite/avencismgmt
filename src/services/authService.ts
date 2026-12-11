@@ -13,6 +13,7 @@ import {
   ServiceResponse, 
   UserProfileRow, 
   EmployeeRow, 
+  CallerScope,
   successResponse, 
   errorResponse 
 } from './serviceTypes';
@@ -38,6 +39,19 @@ export interface ResolvedUserContext {
   employeeId: string | null;
   employeeProfile?: EmployeeRow | null;
   isActive: boolean;
+  mustChangePassword?: boolean;
+}
+
+/**
+ * Derives a consistent initial portal password from an employee's mobile/phone number.
+ * Strips non-digits and takes the last 10 digits (e.g. "+91 98765 43210" -> "9876543210").
+ */
+export function deriveInitialPasswordFromPhone(phone: string): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return digits;
 }
 
 export const authService = {
@@ -163,16 +177,39 @@ export const authService = {
     }
 
     if (isMockMode()) {
+      const users = store.getUsers();
+      const activeUser = activeDevPersonaEmail
+        ? users.find(u => u.email.toLowerCase() === activeDevPersonaEmail!.toLowerCase())
+        : users[0];
+      if (activeUser) {
+        activeUser.mustChangePassword = false;
+      }
       return successResponse(undefined);
     }
 
     try {
-      const { error } = await supabase.auth.updateUser({
+      const { data: updateData, error } = await supabase.auth.updateUser({
         password: newPassword,
       });
 
       if (error) {
         return errorResponse(handleSupabaseError(error, 'authService.changePassword'));
+      }
+
+      // Clear first-login password change requirement on user_profiles
+      const uid = updateData?.user?.id || (await supabase.auth.getUser()).data?.user?.id;
+      if (uid) {
+        try {
+          await supabase
+            .from('user_profiles')
+            .update({
+              must_change_password: false,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', uid);
+        } catch (profileErr) {
+          console.warn('Could not clear must_change_password flag on user_profiles:', profileErr);
+        }
       }
 
       return successResponse(undefined);
@@ -192,6 +229,7 @@ export const authService = {
     role: UserProfileRow['role'];
     clientId?: string | null;
     employeeId?: string | null;
+    mustChangePassword?: boolean;
   }): Promise<ServiceResponse<{ userId: string }>> {
     if (!params.email || !params.email.includes('@')) {
       return errorResponse(createValidationError('A valid email address is required.', 'email'));
@@ -205,18 +243,52 @@ export const authService = {
 
     if (isMockMode()) {
       const mockId = `user-${Date.now()}`;
+      const existingUsers = store.getUsers();
+      const cleanEmail = params.email.trim().toLowerCase();
+      const existing = existingUsers.find(u => u.email.toLowerCase() === cleanEmail);
+      if (existing) {
+        existing.fullName = params.fullName.trim();
+        existing.name = params.fullName.trim();
+        existing.role = params.role as any;
+        existing.clientId = params.clientId || undefined;
+        existing.employeeId = params.employeeId || undefined;
+        existing.mustChangePassword = Boolean(params.mustChangePassword);
+        return successResponse({ userId: existing.id });
+      }
+      existingUsers.push({
+        id: mockId,
+        email: cleanEmail,
+        fullName: params.fullName.trim(),
+        name: params.fullName.trim(),
+        role: params.role as any,
+        clientId: params.clientId || undefined,
+        employeeId: params.employeeId || undefined,
+        mustChangePassword: Boolean(params.mustChangePassword),
+      });
       return successResponse({ userId: mockId });
     }
 
     try {
-      const { data, error } = await (supabase.rpc as any)('provision_user_account', {
+      const baseArgs = {
         p_email: params.email.trim().toLowerCase(),
         p_password: params.password,
         p_full_name: params.fullName.trim(),
         p_role: params.role,
         p_client_id: params.clientId || null,
         p_employee_id: params.employeeId || null,
+      };
+
+      let { data, error } = await (supabase.rpc as any)('provision_user_account', {
+        ...baseArgs,
+        p_must_change_password: Boolean(params.mustChangePassword),
       });
+
+      // Graceful fallback if DB still has legacy 6-arg signature before migration 25 runs
+      if (error && (error.code === 'PGRST202' || String(error.message || '').includes('provision_user_account'))) {
+        const retry = await (supabase.rpc as any)('provision_user_account', baseArgs);
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) {
         return errorResponse(handleSupabaseError(error, 'authService.provisionUserAccount'));
@@ -390,6 +462,7 @@ export const authService = {
         clientId: u.clientId || null,
         employeeId: u.employeeId || null,
         isActive: true,
+        mustChangePassword: Boolean(u.mustChangePassword),
       });
     }
 
@@ -426,6 +499,7 @@ export const authService = {
         employeeId: profile.employee_id,
         employeeProfile,
         isActive: profile.is_active,
+        mustChangePassword: Boolean((profile as any).must_change_password),
       });
     } catch (err) {
       return errorResponse(handleSupabaseError(err, 'authService.resolveUserContext'));
@@ -471,6 +545,89 @@ export const authService = {
       return [];
     }
     return store.getUsers();
+  },
+
+  /**
+   * Super Admin Exclusive: Permanently wipes an entire user account, linked employee profile,
+   * auth credentials, and all associated historical data (attendance, regularisations, leaves,
+   * salary structures, banking, payroll items, payslips, and audit references).
+   *
+   * Requires exact full-name confirmation (`confirmationName`) to prevent accidental deletion.
+   */
+  async purgeUserCompletely(
+    params: {
+      userId?: string | null;
+      employeeId?: string | null;
+      confirmationName: string;
+    },
+    callerScope?: CallerScope
+  ): Promise<
+    ServiceResponse<{
+      purgedUserId: string | null;
+      purgedEmployeeId: string | null;
+      deletedCounts: Record<string, number>;
+    }>
+  > {
+    if (callerScope?.role !== 'super_admin') {
+      return errorResponse(
+        createPermissionError('Permission Denied: Only a Master Super Admin can permanently wipe users and history.')
+      );
+    }
+
+    if (!params.userId && !params.employeeId) {
+      return errorResponse(createValidationError('Either userId or employeeId is required for permanent purge.'));
+    }
+
+    const trimmedConfirm = (params.confirmationName || '').trim();
+    if (!trimmedConfirm) {
+      return errorResponse(
+        createValidationError('Exact name confirmation is required to permanently wipe this user.', 'confirmationName')
+      );
+    }
+
+    if (callerScope.employeeId && params.employeeId && callerScope.employeeId === params.employeeId) {
+      return errorResponse(
+        createPermissionError('Safety Guard: You cannot permanently wipe your own linked employee profile.')
+      );
+    }
+
+    if (isMockMode()) {
+      try {
+        const res = store.purgeUserCompletely({
+          userId: params.userId,
+          employeeId: params.employeeId,
+          confirmationName: trimmedConfirm,
+        });
+        return successResponse({
+          purgedUserId: res.purgedUserId,
+          purgedEmployeeId: res.purgedEmployeeId,
+          deletedCounts: res.deletedCounts,
+        });
+      } catch (err: any) {
+        return errorResponse(createValidationError(err?.message || 'Failed to purge user in mock store.'));
+      }
+    }
+
+    try {
+      const { data, error } = await (supabase.rpc as any)('superadmin_purge_user_completely', {
+        p_user_id: params.userId || null,
+        p_employee_id: params.employeeId || null,
+        p_confirmation_name: trimmedConfirm,
+      });
+
+      if (error) {
+        return errorResponse(handleSupabaseError(error, 'authService.purgeUserCompletely'));
+      }
+
+      const payload = (data || {}) as any;
+      return successResponse({
+        purgedUserId: payload.purged_user_id || null,
+        purgedEmployeeId: payload.purged_employee_id || null,
+        deletedCounts: payload.deleted_counts || {},
+      });
+    } catch (err) {
+      return errorResponse(handleSupabaseError(err, 'authService.purgeUserCompletely'));
+    }
   },
 
   /**

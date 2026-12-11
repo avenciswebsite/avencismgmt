@@ -11,6 +11,7 @@ import {
   SalaryStructureRow 
 } from '../../services/serviceTypes';
 import { isMockMode } from '../../services/serviceConfig';
+import { PermanentWipeModal, PermanentWipeTarget } from '../../components/common/PermanentWipeModal';
 import { 
   Users, 
   UserPlus, 
@@ -33,7 +34,8 @@ import {
   RotateCcw,
   CheckCircle2,
   X,
-  Loader2
+  Loader2,
+  Trash2
 } from 'lucide-react';
 
 export const EmployeeDirectory: React.FC = () => {
@@ -62,6 +64,7 @@ export const EmployeeDirectory: React.FC = () => {
   const canViewCompensation = currentUser && ['super_admin', 'client_admin', 'payroll_admin'].includes(currentUser.role);
   const canOnboard = currentUser && ['super_admin', 'client_admin', 'hr_admin'].includes(currentUser.role);
   const canEdit = currentUser && ['super_admin', 'client_admin', 'hr_admin', 'payroll_admin'].includes(currentUser.role);
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   const userRole = currentUser?.role;
   const userClientId = currentUser?.clientId || effectiveClientId;
@@ -84,6 +87,9 @@ export const EmployeeDirectory: React.FC = () => {
   // Employee Reactivation Modal State
   const [employeeToReactivate, setEmployeeToReactivate] = useState<EmployeeRow | null>(null);
   const [isReactivating, setIsReactivating] = useState(false);
+
+  // Super Admin Complete Wipe Modal State
+  const [wipeTarget, setWipeTarget] = useState<PermanentWipeTarget | null>(null);
 
   const handleConfirmDelete = async () => {
     if (!employeeToDelete) return;
@@ -573,6 +579,26 @@ export const EmployeeDirectory: React.FC = () => {
                                   <span className="hidden sm:inline">Reactivate</span>
                                 </button>
                               )}
+
+                              {isSuperAdmin && emp.id !== userEmpId && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setWipeTarget({
+                                      employeeId: emp.id,
+                                      exactName: `${emp.first_name} ${emp.last_name}`.trim(),
+                                      email: emp.email,
+                                      subtitle: `ID: ${emp.employee_code} • ${emp.designation}`,
+                                    });
+                                  }}
+                                  title="Super Admin: Permanently Wipe Employee & All History"
+                                  className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white border border-red-700 transition-colors flex items-center space-x-1 text-xs font-bold cursor-pointer shadow-sm"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">Wipe</span>
+                                </button>
+                              )}
                             </>
                           )}
                           <span className="p-1 rounded-lg text-primary hover:bg-surface-container-high transition-colors inline-block">
@@ -778,6 +804,23 @@ export const EmployeeDirectory: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Super Admin Permanent Employee & History Wipe Modal */}
+      <PermanentWipeModal
+        isOpen={Boolean(wipeTarget)}
+        onClose={() => setWipeTarget(null)}
+        target={wipeTarget}
+        onPurgeSuccess={async (res) => {
+          const wipedName = wipeTarget?.exactName || 'Employee';
+          const counts = res.deletedCounts || {};
+          setActionSuccessMsg(
+            `Permanently wiped "${wipedName}" and all history (${counts.daily_attendance || 0} muster records, ${counts.payroll_items || 0} payroll items, ${counts.payslips || 0} payslips, ${counts.leave_requests || 0} leaves).`
+          );
+          await loadData();
+          refreshWorkspace();
+          setTimeout(() => setActionSuccessMsg(null), 9000);
+        }}
+      />
     </div>
   );
 };

@@ -32,6 +32,7 @@ export interface AuthContextType {
     role: any;
     clientId?: string | null;
     employeeId?: string | null;
+    mustChangePassword?: boolean;
   }) => Promise<{ success: boolean; userId?: string; error?: string }>;
   switchUser: (email: string) => Promise<void>;
   switchPersona: (role: UserRole, clientId?: string) => Promise<void>;
@@ -55,6 +56,7 @@ function mapContextToUser(ctx: ResolvedUserContext): User {
     clientId: ctx.clientId || undefined,
     employeeId: ctx.employeeId || undefined,
     avatarUrl: ctx.employeeProfile?.avatar_url || undefined,
+    mustChangePassword: Boolean(ctx.mustChangePassword),
   };
 }
 
@@ -281,6 +283,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!res.success) {
       return { success: false, error: formatErrorMessage(res.error!) };
     }
+    if (!isMockMode()) {
+      await syncUserContext(session);
+    }
+    setCurrentUser(prev => (prev ? { ...prev, mustChangePassword: false } : prev));
     return { success: true };
   };
 
@@ -294,6 +300,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     role: any;
     clientId?: string | null;
     employeeId?: string | null;
+    mustChangePassword?: boolean;
   }): Promise<{ success: boolean; userId?: string; error?: string }> => {
     const res = await authService.provisionUserAccount(params);
     if (!res.success) {

@@ -89,7 +89,6 @@ REVOKE EXECUTE ON FUNCTION public.guard_locked_payroll_modification() FROM PUBLI
 REVOKE EXECUTE ON FUNCTION public.guard_locked_payroll_items() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.handle_updated_at() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.sync_approved_leave_to_muster() FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.guard_immutable_attendance_events() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.guard_immutable_audit_logs() TO authenticated, service_role;
@@ -97,7 +96,18 @@ GRANT EXECUTE ON FUNCTION public.guard_locked_payroll_modification() TO authenti
 GRANT EXECUTE ON FUNCTION public.guard_locked_payroll_items() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.handle_updated_at() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.sync_approved_leave_to_muster() TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO postgres, service_role;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_proc p
+        JOIN pg_namespace n ON p.pronamespace = n.oid
+        WHERE n.nspname = 'public' AND p.proname = 'rls_auto_enable'
+    ) THEN
+        REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon;
+        GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO postgres, service_role;
+    END IF;
+END $$;
 
 
 -- ==============================================================================

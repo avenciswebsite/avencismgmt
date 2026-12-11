@@ -4,6 +4,7 @@ import { useWorkspace } from '../../context/WorkspaceContext';
 import { useAuth } from '../../context/AuthContext';
 import { employeeService } from '../../services/employeeService';
 import { policyService } from '../../services/policyService';
+import { authService, deriveInitialPasswordFromPhone } from '../../services/authService';
 import { 
   LegalEntityRow, 
   WorkLocationRow, 
@@ -23,7 +24,10 @@ import {
   Plus,
   X,
   Layers,
-  Loader2
+  Loader2,
+  Key,
+  Copy,
+  Check
 } from 'lucide-react';
 
 export const AddEmployeeWizard: React.FC = () => {
@@ -71,6 +75,15 @@ export const AddEmployeeWizard: React.FC = () => {
   const [aadhaarNumber, setAadhaarNumber] = useState('');
 
   const [errorMsg, setErrorMsg] = useState('');
+  const [provisionedResult, setProvisionedResult] = useState<{
+    employeeName: string;
+    employeeCode: string;
+    email: string;
+    initialPassword: string;
+    loginProvisioned: boolean;
+    warning?: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
 
   // Inline Quick Department Management
   const [showAddDeptModal, setShowAddDeptModal] = useState(false);
@@ -210,6 +223,13 @@ export const AddEmployeeWizard: React.FC = () => {
       return;
     }
 
+    const derivedPhonePassword = deriveInitialPasswordFromPhone(mobile);
+    if (derivedPhonePassword.length < 6) {
+      setErrorMsg('A valid mobile number (at least 6 digits, e.g. 10-digit mobile) is required because it serves as the employee’s initial login password.');
+      setStep(1);
+      return;
+    }
+
     if (!legalEntityId) {
       setErrorMsg('Please select a Legal Employer Entity.');
       setStep(2);
@@ -315,8 +335,29 @@ export const AddEmployeeWizard: React.FC = () => {
         }
       }
 
+      // 4. Auto-provision Employee Self-Service Login (email + phone number as temporary first-login password)
+      const initialPassword = derivedPhonePassword;
+      const loginRes = await authService.provisionUserAccount({
+        email: createdEmp.email,
+        password: initialPassword,
+        fullName: `${createdEmp.first_name} ${createdEmp.last_name}`.trim(),
+        role: 'employee',
+        clientId: effectiveClientId,
+        employeeId: createdEmp.id,
+        mustChangePassword: true,
+      });
+
       refreshWorkspace();
-      handleBackToDirectory();
+      setProvisionedResult({
+        employeeName: `${createdEmp.first_name} ${createdEmp.last_name}`.trim(),
+        employeeCode: createdEmp.employee_code,
+        email: createdEmp.email,
+        initialPassword,
+        loginProvisioned: loginRes.success,
+        warning: loginRes.success
+          ? undefined
+          : loginRes.error?.message || 'Employee record saved, but automatic login provisioning could not complete.',
+      });
     } catch (err: any) {
       setErrorMsg(err?.message || 'An unexpected error occurred during onboarding.');
     } finally {
@@ -325,6 +366,116 @@ export const AddEmployeeWizard: React.FC = () => {
   };
 
   const clientTitle = activeClient?.name || 'Client Workspace';
+
+  const handleCopyCredentials = () => {
+    if (!provisionedResult) return;
+    const text = `Avencis Portal Login Credentials\nEmployee: ${provisionedResult.employeeName} (${provisionedResult.employeeCode})\nLogin Email: ${provisionedResult.email}\nTemporary Initial Password: ${provisionedResult.initialPassword}\nLogin URL: ${window.location.origin}/login\n\nNote: You will be required to change this password upon first sign-in.`;
+    navigator.clipboard.writeText(text);
+    setCopiedCreds(true);
+    setTimeout(() => setCopiedCreds(false), 2500);
+  };
+
+  const handleResetWizard = () => {
+    setProvisionedResult(null);
+    setCopiedCreds(false);
+    setStep(1);
+    setFirstName('');
+    setLastName('');
+    setEmail('');
+    setMobile('');
+    setDesignation('');
+    setCustomEmployeeCode('');
+    setAccountNumber('');
+    setIfscCode('');
+    setPanNumber('');
+    setAadhaarNumber('');
+    setErrorMsg('');
+  };
+
+  if (provisionedResult) {
+    return (
+      <div className="max-w-xl mx-auto mt-4 bg-surface-container-lowest p-6 rounded-2xl border border-surface-container-high shadow-card space-y-5 text-xs">
+        <div className="flex items-start space-x-3 pb-4 border-b border-surface-container-high">
+          <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-xl font-serif font-bold text-primary">
+              Employee Onboarded &amp; Portal Access Ready
+            </h1>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              <strong>{provisionedResult.employeeName}</strong> ({provisionedResult.employeeCode}) has been added to <strong>{clientTitle}</strong>.
+            </p>
+          </div>
+        </div>
+
+        {provisionedResult.loginProvisioned ? (
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 text-emerald-900">
+            <div className="flex items-center space-x-2 font-bold">
+              <Key className="w-4 h-4 text-emerald-700" />
+              <span>Direct ESS Portal Login Enabled</span>
+            </div>
+            <p className="text-[11px] text-emerald-800 leading-relaxed">
+              This employee can sign in immediately using their onboarding email and mobile number as their initial temporary password. They will be required to set a personal password immediately after their first login.
+            </p>
+          </div>
+        ) : (
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-1 text-amber-900">
+            <div className="flex items-center space-x-2 font-bold">
+              <AlertCircle className="w-4 h-4 text-amber-700" />
+              <span>Employee Saved — Login Provisioning Warning</span>
+            </div>
+            <p className="text-[11px] text-amber-800">{provisionedResult.warning}</p>
+          </div>
+        )}
+
+        <div className="p-4 bg-surface-container-low border border-surface-container-high rounded-xl space-y-2.5 font-mono text-xs">
+          <div className="flex justify-between gap-2">
+            <span className="font-sans font-semibold text-on-surface-variant">Login Email:</span>
+            <span className="font-bold text-primary break-all">{provisionedResult.email}</span>
+          </div>
+          <div className="flex justify-between items-center gap-2">
+            <span className="font-sans font-semibold text-on-surface-variant">Initial Password (Mobile):</span>
+            <span className="font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded">
+              {provisionedResult.initialPassword}
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="font-sans font-semibold text-on-surface-variant">First Login Policy:</span>
+            <span className="font-sans font-bold text-amber-700">Mandatory Password Change Required</span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <button
+            type="button"
+            onClick={handleCopyCredentials}
+            className="flex items-center space-x-1.5 px-4 py-2.5 rounded-lg bg-secondary text-white font-bold hover:bg-secondary/90 transition-colors"
+          >
+            {copiedCreds ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+            <span>{copiedCreds ? 'Credentials Copied!' : 'Copy Login Credentials'}</span>
+          </button>
+
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={handleResetWizard}
+              className="px-4 py-2.5 rounded-lg border border-surface-container-high font-bold text-on-surface hover:bg-surface-container-low transition-colors"
+            >
+              Onboard Another
+            </button>
+            <button
+              type="button"
+              onClick={handleBackToDirectory}
+              className="px-5 py-2.5 rounded-lg bg-primary text-white font-bold hover:bg-primary-dark transition-colors shadow-sm"
+            >
+              Go to Employee Directory
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -398,14 +549,17 @@ export const AddEmployeeWizard: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-bold text-on-surface block mb-1">Mobile Number</label>
+              <label className="font-bold text-on-surface block mb-1">Mobile Number *</label>
               <input
                 type="tel"
                 value={mobile}
                 onChange={e => setMobile(e.target.value)}
-                placeholder="+91 98000 00000"
+                placeholder="+91 98765 43210"
                 className="w-full px-3 py-2 bg-surface-container-low rounded-lg border border-surface-container-high"
               />
+              <span className="text-[10px] text-on-surface-variant mt-1 block">
+                Used as temporary first-login password (last 10 digits); employee must change it on first login.
+              </span>
             </div>
 
             <div>
@@ -439,6 +593,10 @@ export const AddEmployeeWizard: React.FC = () => {
                 }
                 if (!email.includes('@')) {
                   setErrorMsg('Please enter a valid corporate email address.');
+                  return;
+                }
+                if (deriveInitialPasswordFromPhone(mobile).length < 6) {
+                  setErrorMsg('A valid mobile number (min. 6 digits, typically 10 digits) is required for initial portal login access.');
                   return;
                 }
                 setErrorMsg('');

@@ -436,6 +436,147 @@ class AppStore {
     return emp;
   }
 
+  /**
+   * Super Admin hard-wipe (Mock Store): Completely erases user account, linked employee profile,
+   * and all associated historical telemetry, leaves, payroll items, payslips, and audit logs.
+   */
+  purgeUserCompletely(params: {
+    userId?: string | null;
+    employeeId?: string | null;
+    confirmationName: string;
+  }): {
+    purgedUserId: string | null;
+    purgedEmployeeId: string | null;
+    deletedCounts: {
+      attendance_events: number;
+      daily_attendance: number;
+      corrections: number;
+      leave_requests: number;
+      payroll_items: number;
+      payslips: number;
+      audit_logs: number;
+    };
+  } {
+    const targetUser = params.userId
+      ? this.users.find(u => u.id === params.userId)
+      : undefined;
+    const resolvedEmpId =
+      params.employeeId ||
+      targetUser?.employeeId ||
+      (targetUser?.email
+        ? this.employees.find(e => e.email.toLowerCase() === targetUser.email.toLowerCase())?.id
+        : undefined);
+    const targetEmp = resolvedEmpId
+      ? this.employees.find(e => e.id === resolvedEmpId)
+      : undefined;
+
+    const resolvedUser =
+      targetUser ||
+      (targetEmp
+        ? this.users.find(
+            u => u.employeeId === targetEmp.id || u.email.toLowerCase() === targetEmp.email.toLowerCase()
+          )
+        : undefined);
+
+    if (!resolvedUser && !targetEmp) {
+      throw new Error('Target user or employee record not found.');
+    }
+
+    const trimmedConfirm = (params.confirmationName || '').trim();
+    const userFullName = (resolvedUser?.fullName || resolvedUser?.name || '').trim();
+    const empFullName = targetEmp ? `${targetEmp.firstName} ${targetEmp.lastName}`.trim() : '';
+
+    if (!trimmedConfirm || (trimmedConfirm !== userFullName && trimmedConfirm !== empFullName)) {
+      throw new Error('Confirmation name mismatch. Please type the exact full name to confirm permanent deletion.');
+    }
+
+    const emailSet = new Set<string>();
+    if (resolvedUser?.email) emailSet.add(resolvedUser.email.toLowerCase());
+    if (targetEmp?.email) emailSet.add(targetEmp.email.toLowerCase());
+
+    let deletedEvents = 0;
+    let deletedAttendance = 0;
+    let deletedCorrections = 0;
+    let deletedLeaves = 0;
+    let deletedPayrollItems = 0;
+    let deletedPayslips = 0;
+
+    if (targetEmp) {
+      const empId = targetEmp.id;
+
+      const beforeEvents = this.attendanceEvents.length;
+      this.attendanceEvents = this.attendanceEvents.filter(e => e.employeeId !== empId);
+      deletedEvents = beforeEvents - this.attendanceEvents.length;
+
+      const beforeAtt = this.attendanceRecords.length;
+      this.attendanceRecords = this.attendanceRecords.filter(r => r.employeeId !== empId);
+      deletedAttendance = beforeAtt - this.attendanceRecords.length;
+
+      const beforeCorr = this.corrections.length;
+      this.corrections = this.corrections.filter(c => c.employeeId !== empId);
+      deletedCorrections = beforeCorr - this.corrections.length;
+
+      const beforeLeaves = this.leaveRequests.length;
+      this.leaveRequests = this.leaveRequests.filter(l => l.employeeId !== empId);
+      deletedLeaves = beforeLeaves - this.leaveRequests.length;
+
+      this.leaveBalances = this.leaveBalances.filter(lb => lb.employeeId !== empId);
+
+      const beforePayslips = this.payslips.length;
+      this.payslips = this.payslips.filter(p => p.employeeId !== empId);
+      deletedPayslips = beforePayslips - this.payslips.length;
+
+      this.payrollRuns = this.payrollRuns.map(run => {
+        if (!run.items || run.items.length === 0) return run;
+        const remainingItems = run.items.filter(item => item.employeeId !== empId);
+        const removed = run.items.length - remainingItems.length;
+        if (removed === 0) return run;
+        deletedPayrollItems += removed;
+        return {
+          ...run,
+          items: remainingItems,
+          totalEmployees: remainingItems.length,
+          totalGross: remainingItems.reduce((acc, i) => acc + i.grossEarned, 0),
+          totalDeductions: remainingItems.reduce((acc, i) => acc + i.totalDeductions, 0),
+          totalNet: remainingItems.reduce((acc, i) => acc + i.netSalary, 0),
+        };
+      });
+
+      this.employees = this.employees.filter(e => e.id !== empId);
+      const client = this.getClient(targetEmp.clientId);
+      if (client && client.employeeCount > 0) client.employeeCount--;
+    }
+
+    const beforeAudits = this.auditLogs.length;
+    this.auditLogs = this.auditLogs.filter(log => {
+      if (targetEmp && log.targetId === targetEmp.id) return false;
+      if (resolvedUser && log.targetId === resolvedUser.id) return false;
+      if (log.actorEmail && emailSet.has(log.actorEmail.toLowerCase())) return false;
+      return true;
+    });
+    const deletedAudits = beforeAudits - this.auditLogs.length;
+
+    if (resolvedUser) {
+      this.users = this.users.filter(u => u.id !== resolvedUser.id);
+    }
+
+    this.saveToStorage();
+
+    return {
+      purgedUserId: resolvedUser?.id || null,
+      purgedEmployeeId: targetEmp?.id || null,
+      deletedCounts: {
+        attendance_events: deletedEvents,
+        daily_attendance: deletedAttendance,
+        corrections: deletedCorrections,
+        leave_requests: deletedLeaves,
+        payroll_items: deletedPayrollItems,
+        payslips: deletedPayslips,
+        audit_logs: deletedAudits,
+      },
+    };
+  }
+
   // --- Attendance ---
   getAttendanceRecords(clientId?: string, date?: string): DailyAttendanceRecord[] {
     let records = this.attendanceRecords;

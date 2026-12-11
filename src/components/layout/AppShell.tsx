@@ -2,7 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { TopNav } from './TopNav';
+import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { useAuth } from '../../context/AuthContext';
+import { QuickAddModal } from '../../modules/task-management/components/QuickAddModal';
+import { TaskDetailDrawer } from '../../modules/task-management/components/TaskDetailDrawer';
+import { CommandPaletteModal } from '../../modules/task-management/components/CommandPaletteModal';
+import { KeyboardShortcutsModal } from '../../modules/task-management/components/KeyboardShortcutsModal';
 import avencisSymbol from '@/assets/avencis-symbol.png';
 import { ShieldAlert, LogOut } from 'lucide-react';
 
@@ -85,6 +90,21 @@ export const AppShell: React.FC = () => {
           </div>
         </main>
       </div>
+
+      {/* Mandatory First-Login Password Change Modal */}
+      {currentUser?.mustChangePassword && (
+        <ChangePasswordModal
+          isOpen={true}
+          onClose={() => {}}
+          isForced={true}
+        />
+      )}
+
+      {/* Module 02 Global Task Overlays */}
+      <QuickAddModal />
+      <TaskDetailDrawer />
+      <CommandPaletteModal />
+      <KeyboardShortcutsModal />
     </div>
   );
 };

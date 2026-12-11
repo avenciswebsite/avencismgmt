@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
+import { ModuleProvider } from './context/ModuleContext';
+import { TaskDataProvider } from './modules/task-management/context/TaskDataContext';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 
@@ -38,6 +40,32 @@ import { ClientPolicySettings } from './app/workspace/ClientPolicySettings';
 import { EmployeePortal } from './app/portal/EmployeePortal';
 import { MobilePunchCard } from './app/portal/MobilePunchCard';
 
+// Module 02 — Task & Performance Management (Lazy Loaded)
+const TaskOverviewPage = lazy(() =>
+  import('./modules/task-management/pages/TaskOverviewPage').then(m => ({ default: m.TaskOverviewPage }))
+);
+const TaskCollectionPage = lazy(() =>
+  import('./modules/task-management/pages/TaskCollectionPage').then(m => ({ default: m.TaskCollectionPage }))
+);
+const ProjectsDirectoryPage = lazy(() =>
+  import('./modules/task-management/pages/ProjectsDirectoryPage').then(m => ({ default: m.ProjectsDirectoryPage }))
+);
+const ObjectivesKpisPage = lazy(() =>
+  import('./modules/task-management/pages/ObjectivesKpisPage').then(m => ({ default: m.ObjectivesKpisPage }))
+);
+const ApprovalsEscalationsPage = lazy(() =>
+  import('./modules/task-management/pages/ApprovalsEscalationsPage').then(m => ({ default: m.ApprovalsEscalationsPage }))
+);
+const PerformanceWorkloadPage = lazy(() =>
+  import('./modules/task-management/pages/PerformanceWorkloadPage').then(m => ({ default: m.PerformanceWorkloadPage }))
+);
+const FiltersLabelsTemplatesPage = lazy(() =>
+  import('./modules/task-management/pages/FiltersLabelsTemplatesPage').then(m => ({ default: m.FiltersLabelsTemplatesPage }))
+);
+const TaskSettingsPage = lazy(() =>
+  import('./modules/task-management/pages/TaskSettingsPage').then(m => ({ default: m.TaskSettingsPage }))
+);
+
 // Root Router Redirector
 const RootRedirect: React.FC = () => {
   const { user } = useAuth();
@@ -54,14 +82,23 @@ export const App: React.FC = () => {
     <BrowserRouter>
       <AuthProvider>
         <WorkspaceProvider>
-          <ErrorBoundary>
-            <Routes>
-              {/* Public Login */}
-              <Route path="/login" element={<LoginView />} />
+          <ModuleProvider>
+            <TaskDataProvider>
+              <ErrorBoundary>
+                <Suspense
+                  fallback={
+                    <div className="flex h-screen w-screen items-center justify-center bg-surface text-xs font-mono text-primary">
+                      Loading Module...
+                    </div>
+                  }
+                >
+                  <Routes>
+                    {/* Public Login */}
+                    <Route path="/login" element={<LoginView />} />
 
-              {/* Authenticated Application Shell */}
-              <Route element={<AppShell />}>
-                <Route path="/" element={<RootRedirect />} />
+                    {/* Authenticated Application Shell */}
+                    <Route element={<AppShell />}>
+                      <Route path="/" element={<RootRedirect />} />
 
                 {/* Admin Routes */}
                 <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
@@ -128,12 +165,50 @@ export const App: React.FC = () => {
                 <Route path="/portal/regularisations" element={<EmployeePortal defaultTab="regularisations" />} />
                 <Route path="/portal/payslips" element={<EmployeePortal defaultTab="payslips" />} />
                 <Route path="/portal/policies" element={<EmployeePortal defaultTab="policies" />} />
+
+                {/* Module 02 — Task, Project, Objective & Performance Management Routes */}
+                <Route path="/tasks" element={<Navigate to="/tasks/overview" replace />} />
+                <Route path="/tasks/overview" element={<TaskOverviewPage />} />
+                <Route path="/tasks/inbox" element={<TaskCollectionPage collection="inbox" />} />
+                <Route path="/tasks/today" element={<TaskCollectionPage collection="today" />} />
+                <Route path="/tasks/upcoming" element={<TaskCollectionPage collection="upcoming" />} />
+                <Route path="/tasks/overdue" element={<TaskCollectionPage collection="overdue" />} />
+                <Route path="/tasks/my-tasks" element={<TaskCollectionPage collection="my_tasks" />} />
+                <Route path="/tasks/assigned-to-me" element={<TaskCollectionPage collection="assigned_to_me" />} />
+                <Route path="/tasks/assigned-by-me" element={<TaskCollectionPage collection="assigned_by_me" />} />
+                <Route path="/tasks/all" element={<TaskCollectionPage collection="all" />} />
+                <Route path="/tasks/unassigned" element={<TaskCollectionPage collection="unassigned" />} />
+                <Route path="/tasks/high-priority" element={<TaskCollectionPage collection="high_priority" />} />
+                <Route path="/tasks/waiting" element={<TaskCollectionPage collection="waiting" />} />
+                <Route path="/tasks/blocked" element={<TaskCollectionPage collection="blocked" />} />
+                <Route path="/tasks/in-review" element={<TaskCollectionPage collection="in_review" />} />
+                <Route path="/tasks/completed" element={<TaskCollectionPage collection="completed" />} />
+                <Route path="/tasks/recurring" element={<TaskCollectionPage collection="recurring" />} />
+                <Route path="/tasks/archived" element={<TaskCollectionPage collection="archived" />} />
+                <Route path="/tasks/projects" element={<ProjectsDirectoryPage />} />
+                <Route path="/tasks/projects/:projectId" element={<ProjectsDirectoryPage />} />
+                <Route path="/tasks/objectives" element={<ObjectivesKpisPage initialTab="objectives" />} />
+                <Route path="/tasks/kpis" element={<ObjectivesKpisPage initialTab="kpis" />} />
+                <Route path="/tasks/approvals" element={<ApprovalsEscalationsPage initialTab="approvals" />} />
+                <Route path="/tasks/escalations" element={<ApprovalsEscalationsPage initialTab="escalations" />} />
+                <Route path="/tasks/workload" element={<PerformanceWorkloadPage initialTab="workload" />} />
+                <Route path="/tasks/performance" element={<PerformanceWorkloadPage initialTab="performance" />} />
+                <Route path="/tasks/reports" element={<PerformanceWorkloadPage initialTab="reports" />} />
+                <Route path="/tasks/activity" element={<PerformanceWorkloadPage initialTab="activity" />} />
+                <Route path="/tasks/filters" element={<FiltersLabelsTemplatesPage initialTab="filters" />} />
+                <Route path="/tasks/labels" element={<FiltersLabelsTemplatesPage initialTab="labels" />} />
+                <Route path="/tasks/templates" element={<FiltersLabelsTemplatesPage initialTab="templates" />} />
+                <Route path="/tasks/import" element={<FiltersLabelsTemplatesPage initialTab="import" />} />
+                <Route path="/tasks/settings" element={<TaskSettingsPage />} />
               </Route>
 
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </ErrorBoundary>
+                </Suspense>
+              </ErrorBoundary>
+            </TaskDataProvider>
+          </ModuleProvider>
         </WorkspaceProvider>
       </AuthProvider>
     </BrowserRouter>

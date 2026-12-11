@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, X, ShieldAlert, LogOut } from 'lucide-react';
 
 interface ChangePasswordModalProps {
   isOpen: boolean;
   onClose: () => void;
+  isForced?: boolean;
 }
 
-export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen, onClose }) => {
-  const { currentUser, changePassword } = useAuth();
+export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen, onClose, isForced = false }) => {
+  const { currentUser, changePassword, logout } = useAuth();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -55,7 +56,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
   };
 
   const handleClose = () => {
-    if (isSubmitting) return;
+    if (isSubmitting || isForced) return;
     setError(null);
     setSuccess(false);
     setNewPassword('');
@@ -64,7 +65,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
       <div 
         className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-surface-container-high"
         onClick={(e) => e.stopPropagation()}
@@ -76,21 +77,37 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
               <Lock className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Change Account Password</h3>
-              <p className="text-xs text-white/70">Update your Avencis login credentials</p>
+              <h3 className="text-base font-bold text-white">
+                {isForced ? 'Set Your Personal Password' : 'Change Account Password'}
+              </h3>
+              <p className="text-xs text-white/70">
+                {isForced ? 'Mandatory security step on first login' : 'Update your Avencis login credentials'}
+              </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            className="text-white/60 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {!isForced && (
+            <button
+              type="button"
+              onClick={handleClose}
+              className="text-white/60 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         {/* Content */}
         <div className="p-6">
+          {isForced && (
+            <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+              <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+              <div className="leading-relaxed">
+                <strong className="block font-bold">First-Time Sign-In Security Requirement</strong>
+                You logged in with your temporary onboarding password. Please create a personal password now before accessing your portal.
+              </div>
+            </div>
+          )}
+
           {/* User info banner */}
           <div className="mb-5 p-3 rounded-xl bg-surface-container-low border border-surface-container-high flex items-center justify-between text-xs">
             <div>
@@ -173,15 +190,27 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
                 </div>
               </div>
 
-              <div className="pt-2 flex items-center justify-end space-x-2">
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  disabled={isSubmitting}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl text-on-surface-variant hover:bg-surface-container transition-colors disabled:opacity-50"
-                >
-                  Cancel
-                </button>
+              <div className="pt-2 flex items-center justify-between gap-2">
+                {isForced ? (
+                  <button
+                    type="button"
+                    onClick={() => logout()}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleClose}
+                    disabled={isSubmitting}
+                    className="px-4 py-2 text-xs font-semibold rounded-xl text-on-surface-variant hover:bg-surface-container transition-colors disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={isSubmitting || !newPassword || !confirmPassword}
@@ -192,7 +221,9 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
                   ) : (
                     <>
                       <Lock className="w-3.5 h-3.5 text-white" />
-                      <span className="text-white">Update Password</span>
+                      <span className="text-white">
+                        {isForced ? 'Save Password & Continue' : 'Update Password'}
+                      </span>
                     </>
                   )}
                 </button>

@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { authService } from '../../services/authService';
 import { UserProfileRow } from '../../services/serviceTypes';
+import { PermanentWipeModal, PermanentWipeTarget } from '../../components/common/PermanentWipeModal';
 import { 
   Users, 
   ShieldCheck, 
@@ -19,7 +20,8 @@ import {
   X,
   Eye,
   EyeOff,
-  RefreshCw
+  RefreshCw,
+  Trash2
 } from 'lucide-react';
 
 export const UsersRolesView: React.FC = () => {
@@ -48,6 +50,11 @@ export const UsersRolesView: React.FC = () => {
     role: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Super Admin Permanent Wipe State
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const [wipeTarget, setWipeTarget] = useState<PermanentWipeTarget | null>(null);
+  const [wipeSuccessMsg, setWipeSuccessMsg] = useState<string | null>(null);
 
   // Load users from backend
   const loadUsers = useCallback(async () => {
@@ -187,6 +194,22 @@ export const UsersRolesView: React.FC = () => {
         </div>
       </div>
 
+      {/* Wipe Success Banner */}
+      {wipeSuccessMsg && (
+        <div className="p-4 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-between text-xs text-emerald-900 dark:text-emerald-300">
+          <div className="flex items-center space-x-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="font-semibold leading-relaxed">{wipeSuccessMsg}</span>
+          </div>
+          <button
+            onClick={() => setWipeSuccessMsg(null)}
+            className="p-1 text-emerald-700 hover:text-emerald-950 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-surface-container-lowest p-5 rounded-xl border border-outline-variant/30 shadow-sm">
@@ -286,7 +309,7 @@ export const UsersRolesView: React.FC = () => {
                   <th className="p-3">Role & Scope</th>
                   <th className="p-3">Client Tenant</th>
                   <th className="p-3 text-center">Status</th>
-                  <th className="p-3 text-right">Account Security</th>
+                  <th className="p-3 text-right">Account Security &amp; Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant/20">
@@ -338,10 +361,31 @@ export const UsersRolesView: React.FC = () => {
                         </span>
                       </td>
                       <td className="p-3 text-right">
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold text-[11px]">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Password Configured</span>
-                        </span>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold text-[11px]">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Password Configured</span>
+                          </span>
+                          {isSuperAdmin && !isCurrentActive && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWipeTarget({
+                                  userId: u.id,
+                                  employeeId: u.employee_id,
+                                  exactName: u.full_name,
+                                  email: u.email,
+                                  subtitle: `${u.role.replace('_', ' ').toUpperCase()}${client ? ` • ${client.name}` : ''}`,
+                                })
+                              }
+                              title="Super Admin: Permanently Wipe User & All History"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 hover:border-red-600 transition-colors text-[11px] font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Wipe</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -583,6 +627,22 @@ export const UsersRolesView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Super Admin Permanent User & History Wipe Modal */}
+      <PermanentWipeModal
+        isOpen={Boolean(wipeTarget)}
+        onClose={() => setWipeTarget(null)}
+        target={wipeTarget}
+        onPurgeSuccess={async (res) => {
+          const wipedName = wipeTarget?.exactName || 'User';
+          const counts = res.deletedCounts || {};
+          setWipeSuccessMsg(
+            `Permanently wiped "${wipedName}" and all associated history (${counts.daily_attendance || 0} attendance records, ${counts.payroll_items || 0} payroll items, ${counts.payslips || 0} payslips, ${counts.leave_requests || 0} leave requests).`
+          );
+          await loadUsers();
+          setTimeout(() => setWipeSuccessMsg(null), 9000);
+        }}
+      />
     </div>
   );
 };

@@ -17,6 +17,7 @@ export interface User {
   clientName?: string;
   employeeId?: string;
   avatarUrl?: string;
+  mustChangePassword?: boolean;
 }
 
 export interface Client {
