@@ -10,3 +10,4 @@ export * from './taskApprovalService';
 export * from './taskCollaborationService';
 export * from './taskFilterLabelService';
 export * from './taskNotificationAnalyticsService';
+export * from './recurringScheduleService';

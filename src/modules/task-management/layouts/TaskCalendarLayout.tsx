@@ -230,7 +230,9 @@ export const TaskCalendarLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks })
               const iso = isoFromDate(dayObj);
               const isToday = iso === todayIso;
               const isCurrentMonth = dayObj.getMonth() === anchorDate.getMonth();
-              const dayTasks = activeTasks.filter(t => t.scheduledDate === iso);
+              const dayTasks = activeTasks.filter(
+                t => t.scheduledDate === iso && t.recurrenceRule?.scheduleMode !== 'flexible_period'
+              );
               const deadlineTasks = activeTasks.filter(
                 t => t.hardDeadline && t.hardDeadline.slice(0, 10) === iso && t.scheduledDate !== iso
               );
@@ -266,9 +268,9 @@ export const TaskCalendarLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks })
                     {dayTasks.map(t => (
                       <div
                         key={t.id}
-                        draggable
-                        onDragStart={() => setDragTaskId(t.id)}
-                        onClick={() => openTaskDetail(t.id)}
+                        draggable={!t.isProjectedOccurrence}
+                        onDragStart={() => !t.isProjectedOccurrence && setDragTaskId(t.id)}
+                        onClick={() => !t.isProjectedOccurrence && openTaskDetail(t.id)}
                         style={
                           colorMode === 'project' && t.projectId
                             ? { borderLeftWidth: '3px', borderLeftColor: projectColorMap.get(t.projectId) || '#000a3f' }
@@ -276,12 +278,12 @@ export const TaskCalendarLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks })
                         }
                         className={`px-1.5 py-1 rounded border text-[10px] font-semibold truncate cursor-pointer ${getChipStyle(
                           t
-                        )} ${t.statusKey === 'completed' ? 'line-through opacity-60' : ''}`}
-                        title={`${t.taskRef}: ${t.title}${t.estimatedMinutes ? ` (${t.estimatedMinutes}m)` : ''}`}
+                        )} ${t.isProjectedOccurrence ? 'border-dashed opacity-75' : ''} ${t.statusKey === 'completed' ? 'line-through opacity-60' : ''}`}
+                        title={`${t.taskRef}: ${t.title}${t.isProjectedOccurrence ? ' (Projected schedule)' : ''}${t.estimatedMinutes ? ` (${t.estimatedMinutes}m)` : ''}`}
                       >
                         {t.scheduledTime && <span className="mr-1 font-mono">{t.scheduledTime.slice(0, 5)}</span>}
                         {t.recurrenceRuleId && <Repeat className="w-2.5 h-2.5 inline mr-1" />}
-                        {t.title}
+                        {t.isProjectedOccurrence ? `[Proj] ${t.title}` : t.title}
                       </div>
                     ))}
                     {deadlineTasks.map(t => (
@@ -303,16 +305,30 @@ export const TaskCalendarLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks })
         )}
       </div>
 
-      {/* Unscheduled Panel */}
+      {/* Unscheduled & Flexible Period Panel */}
       {showUnscheduled && (
         <div className="w-full lg:w-64 shrink-0 bg-surface-container-lowest rounded-xl border border-surface-container-high shadow-card flex flex-col max-h-[72vh]">
           <div className="px-3.5 py-2.5 border-b border-surface-container-high bg-surface-container-low text-xs font-bold text-primary">
-            Unscheduled Tasks ({unscheduledTasks.length})
+            Unscheduled &amp; Flexible Period ({unscheduledTasks.length + activeTasks.filter(t => t.recurrenceRule?.scheduleMode === 'flexible_period').length})
           </div>
           <div className="p-2.5 space-y-2 overflow-y-auto flex-1">
             <p className="text-[10px] text-on-surface-variant">
-              Drag any task onto a calendar date to schedule it without changing its hard deadline.
+              Flexible weekly/monthly routines &amp; unscheduled tasks. Drag onto a date to plan work.
             </p>
+            {activeTasks
+              .filter(t => t.recurrenceRule?.scheduleMode === 'flexible_period' && !t.isProjectedOccurrence)
+              .map(t => (
+                <div
+                  key={`flex-${t.id}`}
+                  onClick={() => openTaskDetail(t.id)}
+                  className="p-2 rounded-lg border border-primary/20 bg-primary/5 text-xs cursor-pointer hover:border-primary"
+                >
+                  <div className="font-semibold text-primary truncate">{t.title}</div>
+                  <div className="text-[10px] text-secondary font-medium">
+                    Flexible {t.recurrenceRule?.frequency} • Ends {t.occurrence?.periodEnd || t.scheduledDate}
+                  </div>
+                </div>
+              ))}
             {unscheduledTasks.map(t => (
               <div
                 key={t.id}

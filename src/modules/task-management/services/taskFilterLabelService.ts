@@ -449,6 +449,7 @@ export const taskFilterLabelService = {
       seriesId,
       occurrenceIndex: idx + 1,
       occurrenceDate: dt,
+      occurrenceKey: dt,
       status: 'scheduled',
     }));
 
@@ -529,6 +530,7 @@ export const taskFilterLabelService = {
           taskId: r.task_id,
           occurrenceIndex: r.occurrence_index,
           occurrenceDate: r.occurrence_date,
+          occurrenceKey: r.occurrence_key || r.occurrence_date,
           status: r.status,
           rescheduledTo: r.rescheduled_to,
           completedAt: r.completed_at,
@@ -546,55 +548,19 @@ export const taskFilterLabelService = {
     actorUserId: string,
     weeklyOffDays: string[] = ['SUNDAY'],
     holidayDates: string[] = []
-  ): Promise<ServiceResponse<{ nextScheduledDate: string | null }>> {
-    const state = taskStore.getState();
-    const task = state.tasks.find(t => t.id === taskId);
-    if (!task) return errorResponse(createNotFoundError('Task', taskId));
-
-    const rule = state.recurrenceRules.find(r => r.id === task.recurrenceRuleId);
-    const todayIso = new Date().toISOString().slice(0, 10);
-
-    // Record completion in occurrence history rather than overwriting past history
-    if (rule) {
-      const matchingOcc = state.occurrences.find(
-        o => o.recurrenceRuleId === rule.id && o.status === 'scheduled'
-      );
-      if (matchingOcc) {
-        matchingOcc.status = 'completed';
-        matchingOcc.completedAt = new Date().toISOString();
-        matchingOcc.completedBy = actorUserId;
-      }
-
-      const anchor =
-        rule.scheduleMode === 'from_completion'
-          ? todayIso
-          : matchingOcc?.occurrenceDate || task.scheduledDate || todayIso;
-
-      const nextDate = computeNextOccurrenceDate(rule, anchor, { weeklyOffDays, holidayDates });
-      if (nextDate) {
-        await taskService.updateTask(taskId, {
-          statusKey: 'todo',
-          scheduledDate: nextDate,
-        });
-        // Ensure next occurrence row exists idempotently
-        if (!state.occurrences.some(o => o.recurrenceRuleId === rule.id && o.occurrenceDate === nextDate)) {
-          state.occurrences.push({
-            id: `occ-${Date.now()}`,
-            clientId: task.clientId,
-            recurrenceRuleId: rule.id,
-            seriesId: matchingOcc?.seriesId || rule.id,
-            taskId: task.id,
-            occurrenceIndex: state.occurrences.filter(o => o.recurrenceRuleId === rule.id).length + 1,
-            occurrenceDate: nextDate,
-            status: 'scheduled',
-          });
-        }
-        taskStore.saveCache();
-        return successResponse({ nextScheduledDate: nextDate });
-      }
+  ): Promise<ServiceResponse<{ nextScheduledDate: string | null; feedbackMessage?: string }>> {
+    const { recurringScheduleService } = await import('./recurringScheduleService');
+    const res = await recurringScheduleService.completeOccurrence({
+      taskId,
+      actorUserId,
+      calendarOptions: { weeklyOffDays, holidayDates },
+    });
+    if (!res.success || !res.data) {
+      return errorResponse(res.error || createNotFoundError('Task', taskId));
     }
-
-    await taskService.updateTask(taskId, { statusKey: 'completed' });
-    return successResponse({ nextScheduledDate: null });
+    return successResponse({
+      nextScheduledDate: res.data.nextOccurrenceDate,
+      feedbackMessage: res.data.feedbackMessage,
+    });
   },
 };

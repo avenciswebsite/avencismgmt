@@ -139,6 +139,7 @@ function mapTaskRow(row: any): TaskRecord {
     completionPercent: Number(row.completion_percent || 0),
     recurrenceRuleId: row.recurrence_rule_id,
     recurrenceSeriesId: row.recurrence_series_id,
+    occurrenceId: row.occurrence_id || null,
     requiresApproval: Boolean(row.requires_approval),
     reviewerUserId: row.reviewer_user_id,
     approvalStatus: row.approval_status || 'not_required',

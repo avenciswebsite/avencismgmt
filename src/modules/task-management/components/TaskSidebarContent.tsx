@@ -214,7 +214,7 @@ export const TaskSidebarContent: React.FC<TaskSidebarContentProps> = ({
             )}
             <NavLink to="/tasks/recurring" end onClick={onCloseMobile} className={({ isActive }) => getNavClasses(isActive)}>
               <Repeat className="w-4 h-4 shrink-0" />
-              <span className="text-white">Recurring Tasks</span>
+              <span className="text-white">Recurring To-Dos</span>
             </NavLink>
           </div>
         )}

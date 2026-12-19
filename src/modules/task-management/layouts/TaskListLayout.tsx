@@ -169,10 +169,16 @@ export const TaskListLayout: React.FC<TaskListLayoutProps> = ({
 
             <button
               type="button"
-              disabled={!canEdit}
-              onClick={() => toggleCompleteTask(task)}
-              className="mt-0.5 sm:mt-0 text-primary hover:text-accent shrink-0"
-              title={task.statusKey === 'completed' ? 'Reopen task' : 'Mark complete'}
+              disabled={!canEdit || Boolean(task.isProjectedOccurrence)}
+              onClick={() => !task.isProjectedOccurrence && toggleCompleteTask(task)}
+              className="mt-0.5 sm:mt-0 text-primary hover:text-accent shrink-0 disabled:opacity-40"
+              title={
+                task.isProjectedOccurrence
+                  ? 'Future projected occurrence'
+                  : task.statusKey === 'completed'
+                  ? 'Reopen task'
+                  : 'Mark complete'
+              }
             >
               {task.statusKey === 'completed' ? (
                 <CheckCircle2 className="w-4 h-4 text-success" />
@@ -210,7 +216,7 @@ export const TaskListLayout: React.FC<TaskListLayoutProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => openTaskDetail(task.id)}
+                    onClick={() => !task.isProjectedOccurrence && openTaskDetail(task.id)}
                     className={`text-xs sm:text-sm font-semibold text-left truncate hover:text-accent ${
                       task.statusKey === 'completed' ? 'line-through text-on-surface-variant' : 'text-primary'
                     }`}
@@ -219,7 +225,7 @@ export const TaskListLayout: React.FC<TaskListLayoutProps> = ({
                   </button>
                 )}
 
-                {canEdit && editingId !== task.id && (
+                {canEdit && !task.isProjectedOccurrence && editingId !== task.id && (
                   <button
                     type="button"
                     onClick={() => {
@@ -234,8 +240,22 @@ export const TaskListLayout: React.FC<TaskListLayoutProps> = ({
                 )}
 
                 {task.recurrenceRuleId && (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-secondary" title="Recurring">
-                    <Repeat className="w-3 h-3" />
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                      task.isProjectedOccurrence
+                        ? 'bg-slate-100 text-slate-600 border border-dashed border-slate-300'
+                        : 'bg-secondary/10 text-secondary'
+                    }`}
+                    title={task.recurrenceRule?.ruleSummary || 'Recurring responsibility'}
+                  >
+                    <Repeat className="w-2.5 h-2.5" />
+                    <span className="capitalize">
+                      {task.isProjectedOccurrence
+                        ? `Projected (${task.recurrenceRule?.frequency?.replace('_', ' ') || 'Recurring'})`
+                        : task.recurrenceRule?.scheduleStatus === 'paused'
+                        ? 'Paused'
+                        : task.recurrenceRule?.frequency?.replace('_', ' ') || 'Recurring'}
+                    </span>
                   </span>
                 )}
                 {task.requiresApproval && (

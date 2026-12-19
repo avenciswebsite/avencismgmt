@@ -30,6 +30,9 @@ const ALL_COLUMNS: ColumnDef[] = [
   { id: 'primaryAssigneeName', label: 'Assignee', defaultWidth: 150 },
   { id: 'creatorName', label: 'Creator', defaultWidth: 130 },
   { id: 'statusKey', label: 'Status', defaultWidth: 130 },
+  { id: 'recurrenceFrequency', label: 'Recurrence', defaultWidth: 130 },
+  { id: 'occurrenceStatus', label: 'Occurrence Status', defaultWidth: 130 },
+  { id: 'scheduleStatus', label: 'Schedule Status', defaultWidth: 130 },
   { id: 'priority', label: 'Priority', defaultWidth: 110 },
   { id: 'scheduledDate', label: 'Scheduled', defaultWidth: 130 },
   { id: 'hardDeadline', label: 'Deadline', defaultWidth: 140 },
@@ -40,7 +43,7 @@ const ALL_COLUMNS: ColumnDef[] = [
 
 export const TaskTableLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks }) => {
   const { currentUser } = useAuth();
-  const { userPrefs, selectedTaskIds, toggleTaskSelection, openTaskDetail, updateTask } = useTaskData();
+  const { userPrefs, selectedTaskIds, toggleTaskSelection, openTaskDetail, updateTask, toggleCompleteTask } = useTaskData();
 
   const savedCfg = userPrefs?.tableColumnConfigs?.default;
   const [visibleCols, setVisibleCols] = useState<string[]>(
@@ -68,7 +71,7 @@ export const TaskTableLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks }) =>
   );
 
   const sortedTasks = useMemo(() => {
-    const base = tasks.filter(t => !t.isDeleted && !t.isArchived);
+    const base = tasks.filter(t => !t.isDeleted && !t.isArchived && !t.isProjectedOccurrence);
     return [...base].sort((a: any, b: any) => {
       const va = String(a[sortField] ?? '');
       const vb = String(b[sortField] ?? '');
@@ -273,7 +276,14 @@ export const TaskTableLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks }) =>
                         <select
                           disabled={!canEdit}
                           value={task.statusKey}
-                          onChange={e => updateTask(task.id, { statusKey: e.target.value as TaskStatusKey })}
+                          onChange={e => {
+                            const nextVal = e.target.value as TaskStatusKey;
+                            if ((task.recurrenceRuleId || task.occurrenceId) && (nextVal === 'completed' || task.statusKey === 'completed')) {
+                              toggleCompleteTask(task);
+                            } else {
+                              updateTask(task.id, { statusKey: nextVal });
+                            }
+                          }}
                           className="px-1.5 py-0.5 rounded border border-outline-variant/40 bg-surface-container-low text-[11px] font-semibold"
                         >
                           <option value="inbox">Inbox</option>
@@ -285,6 +295,23 @@ export const TaskTableLayout: React.FC<{ tasks: TaskRecord[] }> = ({ tasks }) =>
                           <option value="completed">Completed</option>
                           <option value="cancelled">Cancelled</option>
                         </select>
+                      )}
+                      {col.id === 'recurrenceFrequency' && (
+                        <span className="text-[11px] capitalize font-semibold text-secondary">
+                          {task.recurrenceRule
+                            ? `${task.recurrenceRule.frequency.replace('_', ' ')}${task.recurrenceRule.scheduleMode === 'flexible_period' ? ' (Flexible)' : ''}`
+                            : 'One-time'}
+                        </span>
+                      )}
+                      {col.id === 'occurrenceStatus' && (
+                        <span className="text-[11px] capitalize">
+                          {task.occurrence?.status || (task.recurrenceRuleId ? 'pending' : '—')}
+                        </span>
+                      )}
+                      {col.id === 'scheduleStatus' && (
+                        <span className="text-[11px] capitalize">
+                          {task.recurrenceRule?.scheduleStatus || '—'}
+                        </span>
                       )}
                       {col.id === 'priority' && (
                         <select

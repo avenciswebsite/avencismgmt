@@ -24,7 +24,17 @@ import { useWorkspace } from '../../../context/WorkspaceContext';
 import { useModule } from '../../../context/ModuleContext';
 import { useTaskData } from '../context/TaskDataContext';
 import { parseNaturalLanguageTask } from '../utils/naturalLanguageParser';
-import { AssignmentScope, TaskPriority, TaskRecurrenceRule, TaskStatusKey, TaskVisibility } from '../types';
+import { formatRecurrenceSummary, todayInTimezone } from '../utils/recurrenceEngine';
+import {
+  AssignmentScope,
+  RecurrenceMissedPolicy,
+  RecurrenceMonthlyRule,
+  RecurrenceScheduleMode,
+  TaskPriority,
+  TaskRecurrenceRule,
+  TaskStatusKey,
+  TaskVisibility,
+} from '../types';
 import { taskFilterLabelService } from '../services';
 
 export const QuickAddModal: React.FC = () => {
@@ -46,6 +56,7 @@ export const QuickAddModal: React.FC = () => {
     departments,
     templates,
     createTask,
+    createRecurringSchedule,
     refreshAll,
   } = useTaskData();
 
@@ -80,11 +91,19 @@ export const QuickAddModal: React.FC = () => {
   const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
 
   // Recurrence fields
+  const [frequencyChoice, setFrequencyChoice] = useState<'one_time' | 'daily' | 'weekly' | 'monthly' | 'custom'>('one_time');
   const [enableRecurrence, setEnableRecurrence] = useState(false);
-  const [recFreq, setRecFreq] = useState<TaskRecurrenceRule['frequency']>('weekly');
+  const [recFreq, setRecFreq] = useState<TaskRecurrenceRule['frequency']>('daily');
   const [recInterval, setRecInterval] = useState<number>(1);
-  const [recMode, setRecMode] = useState<'fixed' | 'from_completion'>('fixed');
+  const [recMode, setRecMode] = useState<RecurrenceScheduleMode>('fixed');
   const [recWorkingOnly, setRecWorkingOnly] = useState(false);
+  const [recWeekdays, setRecWeekdays] = useState<number[]>([1]);
+  const [recMonthDay, setRecMonthDay] = useState<number>(new Date().getDate());
+  const [recMonthlyRule, setRecMonthlyRule] = useState<RecurrenceMonthlyRule>('specific_date');
+  const [recMissedPolicy, setRecMissedPolicy] = useState<RecurrenceMissedPolicy>('record_as_missed');
+  const [recEndType, setRecEndType] = useState<'never' | 'on_date' | 'after_occurrences'>('never');
+  const [recEndDate, setRecEndDate] = useState('');
+  const [recDeadlineTime, setRecDeadlineTime] = useState('');
 
   // Voice dictation (Web Speech API where supported)
   const [isListening, setIsListening] = useState(false);
@@ -121,7 +140,19 @@ export const QuickAddModal: React.FC = () => {
     setAssignmentScope(isManagerOrAdmin ? 'individual' : 'personal');
     setVisibility(isManagerOrAdmin ? 'company' : 'private_personal');
     setSelectedLabelIds([]);
+    setFrequencyChoice('one_time');
     setEnableRecurrence(false);
+    setRecFreq('daily');
+    setRecInterval(1);
+    setRecMode('fixed');
+    setRecWorkingOnly(false);
+    setRecWeekdays([1]);
+    setRecMonthDay(new Date().getDate());
+    setRecMonthlyRule('specific_date');
+    setRecMissedPolicy('record_as_missed');
+    setRecEndType('never');
+    setRecEndDate('');
+    setRecDeadlineTime('');
     setRequiresApproval(false);
     setHardDeadline('');
     setScheduledTime('');
@@ -177,9 +208,18 @@ export const QuickAddModal: React.FC = () => {
     if (parsedPreview.estimatedMinutes) setEstimatedMinutes(String(parsedPreview.estimatedMinutes));
     if (parsedPreview.recurrence) {
       setEnableRecurrence(true);
-      if (parsedPreview.recurrence.frequency) setRecFreq(parsedPreview.recurrence.frequency);
+      const pf = parsedPreview.recurrence.frequency || 'daily';
+      setRecFreq(pf);
+      if (['daily', 'working_days', 'every_n_days'].includes(pf)) setFrequencyChoice('daily');
+      else if (['weekly', 'every_n_weeks'].includes(pf)) setFrequencyChoice('weekly');
+      else if (pf === 'monthly') setFrequencyChoice('monthly');
+      else setFrequencyChoice('custom');
       if (parsedPreview.recurrence.intervalValue) setRecInterval(parsedPreview.recurrence.intervalValue);
+      if (parsedPreview.recurrence.scheduleMode) setRecMode(parsedPreview.recurrence.scheduleMode);
       if (parsedPreview.recurrence.useWorkingDaysOnly) setRecWorkingOnly(true);
+      if (parsedPreview.recurrence.weekdays?.length) setRecWeekdays(parsedPreview.recurrence.weekdays);
+      if (parsedPreview.recurrence.monthDay != null) setRecMonthDay(parsedPreview.recurrence.monthDay);
+      if (parsedPreview.recurrence.monthlyRule) setRecMonthlyRule(parsedPreview.recurrence.monthlyRule);
     }
     if (parsedPreview.companyQuery && isSuperAdmin) {
       const cq = parsedPreview.companyQuery.toLowerCase();
@@ -288,26 +328,73 @@ export const QuickAddModal: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      let recurrenceRuleId: string | null = null;
-      const useRec = enableRecurrence || Boolean(effectiveParsed?.recurrence);
-      const effDate = scheduledDate || effectiveParsed?.scheduledDate || new Date().toISOString().slice(0, 10);
+      const useRec = enableRecurrence || frequencyChoice !== 'one_time' || Boolean(effectiveParsed?.recurrence);
+      const effDate = scheduledDate || effectiveParsed?.scheduledDate || todayInTimezone('Asia/Kolkata');
 
       if (useRec) {
-        const recRes = await taskFilterLabelService.createRecurrenceRule({
+        const effFreq =
+          effectiveParsed?.recurrence?.frequency ||
+          (frequencyChoice === 'daily'
+            ? recWorkingOnly
+              ? 'working_days'
+              : recInterval > 1
+              ? 'every_n_days'
+              : 'daily'
+            : frequencyChoice === 'weekly'
+            ? recInterval > 1
+              ? 'every_n_weeks'
+              : 'weekly'
+            : frequencyChoice === 'monthly'
+            ? 'monthly'
+            : recFreq);
+        const effMode = effectiveParsed?.recurrence?.scheduleMode || recMode;
+        const effMonthlyRule = effectiveParsed?.recurrence?.monthlyRule || recMonthlyRule;
+        const effWeekdays =
+          effectiveParsed?.recurrence?.weekdays ||
+          ((effFreq === 'weekly' || effFreq === 'every_n_weeks') && effMode === 'fixed' ? recWeekdays : undefined);
+        const effMonthDay =
+          effectiveParsed?.recurrence?.monthDay ?? (effFreq === 'monthly' ? recMonthDay : null);
+
+        const recRes = await createRecurringSchedule({
           clientId,
-          frequency: effectiveParsed?.recurrence?.frequency || recFreq,
+          title: finalTitle,
+          description,
+          assignmentScope,
+          primaryAssigneeId:
+            assignmentScope === 'individual'
+              ? primaryAssigneeId || (assigneeMatches.length === 1 ? assigneeMatches[0].id : null)
+              : assignmentScope === 'personal'
+              ? currentUser?.employeeId || null
+              : null,
+          departmentId: departmentId || null,
+          projectId: projectId || null,
+          priority: effectiveParsed?.priority || priority,
+          visibility,
+          labelIds: selectedLabelIds,
+          requiresApproval,
+          frequency: effFreq,
           intervalValue: effectiveParsed?.recurrence?.intervalValue || recInterval,
+          weekdays: effWeekdays,
+          monthDay: effMonthDay,
+          monthlyRule: effMonthlyRule,
           useWorkingDaysOnly: effectiveParsed?.recurrence?.useWorkingDaysOnly ?? recWorkingOnly,
-          scheduleMode: recMode,
-          endType: 'never',
-          timezone: 'Asia/Kolkata',
-          ruleSummary: effectiveParsed?.recurrence?.ruleSummary || `Every ${recInterval} ${recFreq}`,
-          isActive: true,
+          scheduleMode: effMonthlyRule === 'flexible_month' ? 'flexible_period' : effMode,
           startDate: effDate,
+          scheduledTime: scheduledTime || effectiveParsed?.scheduledTime || null,
+          deadlineTime: recDeadlineTime || null,
+          endType: recEndType,
+          endDate: recEndType === 'on_date' ? recEndDate || null : null,
+          missedPolicy: recMissedPolicy,
+          timezone: 'Asia/Kolkata',
         });
-        if (recRes.success && recRes.data) {
-          recurrenceRuleId = recRes.data.rule.id;
+
+        if (!recRes.success) {
+          setErrorMsg(recRes.error || 'Failed to save recurring task.');
+          setIsSubmitting(false);
+          return;
         }
+        closeQuickAdd();
+        return;
       }
 
       const res = await createTask({
@@ -338,7 +425,7 @@ export const QuickAddModal: React.FC = () => {
         requiresApproval,
         visibility,
         labelIds: selectedLabelIds,
-        recurrenceRuleId,
+        recurrenceRuleId: null,
       });
 
       if (!res.success) {
@@ -533,7 +620,7 @@ export const QuickAddModal: React.FC = () => {
           )}
 
           {/* Core Controls Row */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             <div>
               <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1">
                 Priority
@@ -589,7 +676,174 @@ export const QuickAddModal: React.FC = () => {
                 {isManagerOrAdmin && <option value="company">Company-Wide</option>}
               </select>
             </div>
-          </div>
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1">
+                Repeat Frequency
+              </label>
+                <select
+                  value={frequencyChoice}
+                  onChange={e => {
+                    const v = e.target.value as any;
+                    setFrequencyChoice(v);
+                    setEnableRecurrence(v !== 'one_time');
+                    if (v === 'daily') setRecFreq('daily');
+                    if (v === 'weekly') setRecFreq('weekly');
+                    if (v === 'monthly') setRecFreq('monthly');
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs font-semibold text-primary"
+                >
+                  <option value="one_time">One-time task</option>
+                  <option value="daily">Daily routine</option>
+                  <option value="weekly">Weekly routine</option>
+                  <option value="monthly">Monthly routine</option>
+                  <option value="custom">Custom interval</option>
+                </select>
+              </div>
+            </div>
+
+          {(frequencyChoice !== 'one_time' || enableRecurrence) && (
+            <div className="p-3 rounded-xl bg-primary/5 border border-primary/20 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+                  <Repeat className="w-3.5 h-3.5" />
+                  <span>Permanent Recurrence Configuration</span>
+                </span>
+                <span className="text-[10px] font-semibold text-secondary">
+                  Default: Repeats indefinitely until stopped
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {frequencyChoice === 'daily' && (
+                  <label className="col-span-2 sm:col-span-1 inline-flex items-center gap-1.5 text-[11px] font-semibold bg-white px-2.5 py-1.5 rounded-lg border border-outline-variant/50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recWorkingOnly}
+                      onChange={e => setRecWorkingOnly(e.target.checked)}
+                    />
+                    <span>Working days only</span>
+                  </label>
+                )}
+
+                {frequencyChoice === 'weekly' && (
+                  <>
+                    <select
+                      value={recMode}
+                      onChange={e => setRecMode(e.target.value as RecurrenceScheduleMode)}
+                      className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                    >
+                      <option value="fixed">Fixed Weekday(s)</option>
+                      <option value="flexible_period">Flexible (Once a week)</option>
+                    </select>
+                    {recMode === 'fixed' && (
+                      <select
+                        value={recWeekdays[0] ?? 1}
+                        onChange={e => setRecWeekdays([Number(e.target.value)])}
+                        className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                      >
+                        <option value={1}>Every Monday</option>
+                        <option value={2}>Every Tuesday</option>
+                        <option value={3}>Every Wednesday</option>
+                        <option value={4}>Every Thursday</option>
+                        <option value={5}>Every Friday</option>
+                        <option value={6}>Every Saturday</option>
+                        <option value={0}>Every Sunday</option>
+                      </select>
+                    )}
+                  </>
+                )}
+
+                {frequencyChoice === 'monthly' && (
+                  <>
+                    <select
+                      value={recMonthlyRule}
+                      onChange={e => setRecMonthlyRule(e.target.value as RecurrenceMonthlyRule)}
+                      className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                    >
+                      <option value="specific_date">Specific Date</option>
+                      <option value="first_day">1st Day of Month</option>
+                      <option value="last_day">Last Day of Month</option>
+                      <option value="first_working_day">1st Working Day</option>
+                      <option value="last_working_day">Last Working Day</option>
+                      <option value="flexible_month">Flexible (Once a month)</option>
+                    </select>
+                    {recMonthlyRule === 'specific_date' && (
+                      <input
+                        type="number"
+                        min={1}
+                        max={31}
+                        value={recMonthDay}
+                        onChange={e => setRecMonthDay(Math.min(31, Math.max(1, Number(e.target.value))))}
+                        className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                        title="Day of month"
+                      />
+                    )}
+                  </>
+                )}
+
+                {frequencyChoice === 'custom' && (
+                  <select
+                    value={recFreq}
+                    onChange={e => setRecFreq(e.target.value as TaskRecurrenceRule['frequency'])}
+                    className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                  >
+                    <option value="every_n_days">Every N Days</option>
+                    <option value="every_n_weeks">Every N Weeks</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="yearly">Yearly</option>
+                  </select>
+                )}
+
+                <select
+                  value={recMissedPolicy}
+                  onChange={e => setRecMissedPolicy(e.target.value as RecurrenceMissedPolicy)}
+                  className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                  title="Missed occurrence policy"
+                >
+                  <option value="record_as_missed">Record Missed (Default)</option>
+                  <option value="carry_forward">Carry Forward Overdue</option>
+                  <option value="require_completion">Require Prior Completion</option>
+                </select>
+
+                <input
+                  type="time"
+                  value={recDeadlineTime}
+                  onChange={e => setRecDeadlineTime(e.target.value)}
+                  className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                  title="Optional deadline time"
+                />
+              </div>
+
+              <div className="text-[11px] font-semibold text-primary">
+                Summary:{' '}
+                {formatRecurrenceSummary({
+                  frequency:
+                    frequencyChoice === 'daily'
+                      ? recWorkingOnly
+                        ? 'working_days'
+                        : 'daily'
+                      : frequencyChoice === 'weekly'
+                      ? 'weekly'
+                      : frequencyChoice === 'monthly'
+                      ? 'monthly'
+                      : recFreq,
+                  intervalValue: recInterval,
+                  weekdays: frequencyChoice === 'weekly' && recMode === 'fixed' ? recWeekdays : undefined,
+                  monthDay: frequencyChoice === 'monthly' ? recMonthDay : undefined,
+                  monthlyRule: frequencyChoice === 'monthly' ? recMonthlyRule : undefined,
+                  useWorkingDaysOnly: recWorkingOnly,
+                  scheduleMode:
+                    frequencyChoice === 'monthly' && recMonthlyRule === 'flexible_month' ? 'flexible_period' : recMode,
+                  startDate: scheduledDate || todayInTimezone('Asia/Kolkata'),
+                  scheduledTime: scheduledTime || null,
+                  deadlineTime: recDeadlineTime || null,
+                  endType: recEndType,
+                  endDate: recEndDate || null,
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Assignment + Project */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -798,8 +1052,12 @@ export const QuickAddModal: React.FC = () => {
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={enableRecurrence}
-                    onChange={e => setEnableRecurrence(e.target.checked)}
+                    checked={enableRecurrence || frequencyChoice !== 'one_time'}
+                    onChange={e => {
+                      const on = e.target.checked;
+                      setEnableRecurrence(on);
+                      setFrequencyChoice(on ? 'daily' : 'one_time');
+                    }}
                     className="rounded border-outline-variant"
                   />
                   <span>Recurring Task</span>
@@ -817,22 +1075,8 @@ export const QuickAddModal: React.FC = () => {
                 </select>
               </div>
 
-              {enableRecurrence && (
+              {(enableRecurrence || frequencyChoice !== 'one_time') && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-surface-container-high">
-                  <select
-                    value={recFreq}
-                    onChange={e => setRecFreq(e.target.value as TaskRecurrenceRule['frequency'])}
-                    className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
-                  >
-                    <option value="daily">Daily</option>
-                    <option value="working_days">Working Days</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="quarterly">Quarterly</option>
-                    <option value="yearly">Yearly</option>
-                    <option value="every_n_days">Every N Days</option>
-                    <option value="every_n_weeks">Every N Weeks</option>
-                  </select>
                   <input
                     type="number"
                     min={1}
@@ -840,24 +1084,31 @@ export const QuickAddModal: React.FC = () => {
                     value={recInterval}
                     onChange={e => setRecInterval(Math.max(1, Number(e.target.value)))}
                     className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
-                    title="Interval"
+                    title="Repeat interval"
                   />
                   <select
-                    value={recMode}
-                    onChange={e => setRecMode(e.target.value as 'fixed' | 'from_completion')}
+                    value={recEndType}
+                    onChange={e => setRecEndType(e.target.value as any)}
                     className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
                   >
-                    <option value="fixed">Fixed Schedule</option>
-                    <option value="from_completion">After Completion</option>
+                    <option value="never">Until Stopped (Default)</option>
+                    <option value="on_date">Until Date</option>
                   </select>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                  {recEndType === 'on_date' && (
                     <input
-                      type="checkbox"
-                      checked={recWorkingOnly}
-                      onChange={e => setRecWorkingOnly(e.target.checked)}
+                      type="date"
+                      value={recEndDate}
+                      onChange={e => setRecEndDate(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
                     />
-                    <span>Working Days Only</span>
-                  </label>
+                  )}
+                  <input
+                    type="time"
+                    value={scheduledTime}
+                    onChange={e => setScheduledTime(e.target.value)}
+                    className="px-2 py-1.5 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                    title="Scheduled time"
+                  />
                 </div>
               )}
             </div>

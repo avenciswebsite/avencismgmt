@@ -69,48 +69,151 @@ export interface TaskWorkflow {
   statuses: TaskWorkflowStatus[];
 }
 
+export type RecurrenceFrequency =
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'quarterly'
+  | 'yearly'
+  | 'every_n_days'
+  | 'every_n_weeks'
+  | 'working_days'
+  | 'custom';
+
+export type RecurrenceScheduleMode = 'fixed' | 'flexible_period' | 'from_completion';
+export type RecurrenceMonthlyRule =
+  | 'specific_date'
+  | 'first_day'
+  | 'last_day'
+  | 'first_working_day'
+  | 'last_working_day'
+  | 'nth_weekday'
+  | 'flexible_month';
+export type RecurrenceMissedPolicy = 'record_as_missed' | 'carry_forward' | 'require_completion';
+export type RecurrenceScheduleStatus = 'active' | 'paused' | 'discontinued' | 'archived' | 'deleted';
+
 export interface TaskRecurrenceRule {
   id: string;
   clientId: string;
-  frequency:
-    | 'daily'
-    | 'weekly'
-    | 'monthly'
-    | 'quarterly'
-    | 'yearly'
-    | 'every_n_days'
-    | 'every_n_weeks'
-    | 'working_days'
-    | 'custom';
+  clientName?: string;
+  sourceTaskId?: string | null;
+  title: string;
+  description?: string | null;
+  assignmentScope: AssignmentScope;
+  primaryAssigneeId?: string | null;
+  primaryAssigneeName?: string;
+  departmentId?: string | null;
+  departmentName?: string;
+  projectId?: string | null;
+  projectName?: string;
+  priority: TaskPriority;
+  visibility: TaskVisibility;
+  labelIds?: string[];
+  requiresApproval: boolean;
+  frequency: RecurrenceFrequency;
   intervalValue: number;
   weekdays?: number[]; // 0=Sun..6=Sat
-  monthDay?: number;
-  monthWeekdayOrdinal?: 1 | 2 | 3 | 4 | -1;
-  monthWeekday?: number;
+  monthDay?: number | null;
+  monthWeekdayOrdinal?: 1 | 2 | 3 | 4 | -1 | null;
+  monthWeekday?: number | null;
+  monthlyRule?: RecurrenceMonthlyRule;
+  monthEndPolicy?: 'clamp_to_last_day' | 'skip_month';
   useWorkingDaysOnly: boolean;
-  scheduleMode: 'fixed' | 'from_completion';
+  scheduleMode: RecurrenceScheduleMode;
+  weekStartDay?: number; // 0=Sun..6=Sat (default 1 = Monday)
+  startDate: string; // YYYY-MM-DD
   endType: 'never' | 'on_date' | 'after_occurrences';
-  endDate?: string;
-  maxOccurrences?: number;
+  endDate?: string | null;
+  maxOccurrences?: number | null;
   occurrencesGenerated: number;
+  scheduledTime?: string | null; // HH:mm
+  deadlineTime?: string | null; // HH:mm
+  deadlineOffsetHours?: number | null;
+  missedPolicy: RecurrenceMissedPolicy;
+  scheduleStatus: RecurrenceScheduleStatus;
+  pausedAt?: string | null;
+  pausedUntil?: string | null;
+  pausedPeriodsRemaining?: number | null;
+  discontinuedAt?: string | null;
+  discontinuedBy?: string | null;
+  archivedAt?: string | null;
+  deletedAt?: string | null;
+  nextOccurrenceDate?: string | null;
+  lastReconciledAt?: string | null;
+  lastGenerationError?: string | null;
+  reminderMinutesBefore?: number | null;
+  reminderTime?: string | null;
   timezone: string;
-  ruleSummary?: string;
+  ruleSummary?: string | null;
   isActive: boolean;
+  version: number;
+  createdBy?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
+
+export type TaskOccurrenceStatus =
+  | 'scheduled'
+  | 'pending'
+  | 'in_progress'
+  | 'in_review'
+  | 'completed'
+  | 'skipped'
+  | 'missed'
+  | 'overdue'
+  | 'rescheduled'
+  | 'cancelled';
 
 export interface TaskOccurrence {
   id: string;
   clientId: string;
   recurrenceRuleId: string;
   seriesId: string;
-  taskId?: string;
+  taskId?: string | null;
   occurrenceIndex: number;
   occurrenceDate: string; // YYYY-MM-DD
-  status: 'scheduled' | 'completed' | 'skipped' | 'rescheduled' | 'cancelled';
-  rescheduledTo?: string;
-  completedAt?: string;
-  completedBy?: string;
-  notes?: string;
+  occurrenceKey: string;
+  periodStart?: string;
+  periodEnd?: string;
+  scheduledTime?: string | null;
+  dueAt?: string | null;
+  status: TaskOccurrenceStatus;
+  assigneeId?: string | null;
+  assigneeNameSnapshot?: string | null;
+  rescheduledTo?: string | null;
+  completedAt?: string | null;
+  completedBy?: string | null;
+  completedByName?: string | null;
+  isLate?: boolean;
+  reopenedAt?: string | null;
+  reopenedBy?: string | null;
+  skippedBy?: string | null;
+  skippedAt?: string | null;
+  skippedReason?: string | null;
+  missedAt?: string | null;
+  approvalStatus?: ApprovalStatus;
+  isEditedSingle?: boolean;
+  notes?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RecurringComplianceMetrics {
+  totalActiveSchedules: number;
+  dailySchedules: number;
+  weeklySchedules: number;
+  monthlySchedules: number;
+  pausedSchedules: number;
+  completedOccurrences: number;
+  onTimeCompletedCount: number;
+  lateCompletedCount: number;
+  pendingOccurrences: number;
+  missedOccurrences: number;
+  overdueOccurrences: number;
+  skippedOccurrences: number;
+  applicableFinishedPeriods: number;
+  completionRatePercent: number;
+  onTimeRatePercent: number;
 }
 
 export interface TaskChecklistItem {
@@ -200,7 +303,10 @@ export interface TaskRecord {
   completionPercent: number;
   recurrenceRuleId?: string | null;
   recurrenceSeriesId?: string | null;
+  occurrenceId?: string | null;
+  occurrence?: TaskOccurrence | null;
   recurrenceRule?: TaskRecurrenceRule | null;
+  isProjectedOccurrence?: boolean;
   requiresApproval: boolean;
   reviewerUserId?: string | null;
   approvalStatus: ApprovalStatus;

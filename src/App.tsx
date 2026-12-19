@@ -65,6 +65,9 @@ const FiltersLabelsTemplatesPage = lazy(() =>
 const TaskSettingsPage = lazy(() =>
   import('./modules/task-management/pages/TaskSettingsPage').then(m => ({ default: m.TaskSettingsPage }))
 );
+const RecurringTodosPage = lazy(() =>
+  import('./modules/task-management/pages/RecurringTodosPage').then(m => ({ default: m.RecurringTodosPage }))
+);
 
 // Root Router Redirector
 const RootRedirect: React.FC = () => {
@@ -183,7 +186,7 @@ export const App: React.FC = () => {
                 <Route path="/tasks/blocked" element={<TaskCollectionPage collection="blocked" />} />
                 <Route path="/tasks/in-review" element={<TaskCollectionPage collection="in_review" />} />
                 <Route path="/tasks/completed" element={<TaskCollectionPage collection="completed" />} />
-                <Route path="/tasks/recurring" element={<TaskCollectionPage collection="recurring" />} />
+                <Route path="/tasks/recurring" element={<RecurringTodosPage />} />
                 <Route path="/tasks/archived" element={<TaskCollectionPage collection="archived" />} />
                 <Route path="/tasks/projects" element={<ProjectsDirectoryPage />} />
                 <Route path="/tasks/projects/:projectId" element={<ProjectsDirectoryPage />} />

@@ -20,17 +20,21 @@ import {
   TaskLayout,
   TaskModuleSettings,
   TaskNotification,
+  TaskOccurrence,
   TaskProject,
   TaskRecord,
+  TaskRecurrenceRule,
   TaskSavedFilter,
   TaskTemplate,
   TaskUserPreferences,
 } from '../types';
 import {
+  CreateRecurringSchedulePayload,
   CreateTaskPayload,
   UpdateTaskPayload,
   objectiveKpiService,
   projectService,
+  recurringScheduleService,
   taskApprovalService,
   taskFilterLabelService,
   taskNotificationAnalyticsService,
@@ -55,6 +59,8 @@ export interface TaskDataContextType {
   templates: TaskTemplate[];
   approvals: TaskApproval[];
   notifications: TaskNotification[];
+  recurringSchedules: TaskRecurrenceRule[];
+  occurrences: TaskOccurrence[];
   employees: EmployeeRow[];
   departments: DepartmentRow[];
   userPrefs: TaskUserPreferences | null;
@@ -64,6 +70,8 @@ export interface TaskDataContextType {
   isOffline: boolean;
   outboxCount: number;
   outboxItems: OfflineMutationItem[];
+  actionFeedback: string | null;
+  dismissActionFeedback: () => void;
   activeLayout: TaskLayout;
   setActiveLayout: (layout: TaskLayout) => void;
   selectedTaskId: string | null;
@@ -76,9 +84,22 @@ export interface TaskDataContextType {
   lastUndo: UndoEntry | null;
   executeUndo: () => Promise<void>;
   refreshAll: () => Promise<void>;
+  reconcileRecurringNow: () => Promise<void>;
   createTask: (payload: Omit<CreateTaskPayload, 'creatorUserId' | 'creatorEmployeeId' | 'creatorName'>) => Promise<{ success: boolean; task?: TaskRecord; error?: string }>;
+  createRecurringSchedule: (payload: CreateRecurringSchedulePayload) => Promise<{ success: boolean; rule?: TaskRecurrenceRule; message?: string; error?: string }>;
   updateTask: (taskId: string, patch: UpdateTaskPayload, undoLabel?: string) => Promise<{ success: boolean; error?: string }>;
-  toggleCompleteTask: (task: TaskRecord) => Promise<{ success: boolean; error?: string }>;
+  toggleCompleteTask: (task: TaskRecord) => Promise<{ success: boolean; error?: string; feedbackMessage?: string }>;
+  skipOccurrence: (taskId: string, occurrenceId?: string | null, reason?: string) => Promise<{ success: boolean; error?: string }>;
+  manageScheduleAction: (
+    ruleId: string,
+    action: 'pause' | 'resume' | 'discontinue' | 'archive' | 'soft_delete' | 'edit_schedule',
+    payload?: Record<string, any>
+  ) => Promise<{ success: boolean; error?: string }>;
+  editSingleOccurrence: (
+    taskId: string,
+    occurrenceId: string | null | undefined,
+    patch: { title?: string; description?: string; primaryAssigneeId?: string | null; scheduledDate?: string | null; scheduledTime?: string | null; priority?: TaskRecord['priority']; notes?: string }
+  ) => Promise<{ success: boolean; error?: string }>;
   syncOfflineChanges: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
   toggleFavorite: (item: { type: 'project' | 'label' | 'filter' | 'view'; id: string; label: string; route: string }) => Promise<void>;
@@ -101,10 +122,13 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [approvals, setApprovals] = useState<TaskApproval[]>([]);
   const [notifications, setNotifications] = useState<TaskNotification[]>([]);
+  const [recurringSchedules, setRecurringSchedules] = useState<TaskRecurrenceRule[]>([]);
+  const [occurrences, setOccurrences] = useState<TaskOccurrence[]>([]);
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
   const [departments, setDepartments] = useState<DepartmentRow[]>([]);
   const [userPrefs, setUserPrefs] = useState<TaskUserPreferences | null>(null);
   const [moduleSettings, setModuleSettings] = useState<TaskModuleSettings | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [schemaError, setSchemaError] = useState<string | null>(null);
@@ -169,6 +193,8 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     try {
+      await recurringScheduleService.reconcileSchedules(effectiveScope).catch(() => null);
+
       const [
         tasksRes,
         projsRes,
@@ -181,6 +207,8 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         notifRes,
         prefsRes,
         empRes,
+        recRulesRes,
+        occRes,
       ] = await Promise.all([
         taskService.getTasks({ clientId: effectiveScope, includeCompleted: true, includeArchived: true }, callerScope),
         projectService.getProjects(effectiveScope, callerScope),
@@ -193,6 +221,8 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         taskNotificationAnalyticsService.getNotifications(currentUser.id),
         taskFilterLabelService.getUserPreferences(currentUser.id),
         employeeService.getEmployees(effectiveScope !== 'ALL' ? { clientId: effectiveScope } : undefined, callerScope),
+        recurringScheduleService.getRecurringSchedules(effectiveScope, callerScope),
+        recurringScheduleService.getOccurrences({ clientId: effectiveScope }, callerScope),
       ]);
 
       if (!tasksRes.success && tasksRes.error?.message?.includes('Migrations 26-29')) {
@@ -220,6 +250,22 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       }
       const deptMap = new Map(deptList.map(d => [d.id, d.name]));
+      const recList = recRulesRes.data || [];
+      const occList = occRes.data || [];
+      const recMap = new Map(
+        recList.map(r => [
+          r.id,
+          {
+            ...r,
+            clientName: clientNameMap.get(r.clientId),
+            primaryAssigneeName: r.primaryAssigneeId ? empMap.get(r.primaryAssigneeId) : undefined,
+            departmentName: r.departmentId ? deptMap.get(r.departmentId) : undefined,
+            projectName: r.projectId ? projMap.get(r.projectId) : undefined,
+          },
+        ])
+      );
+      const occByIdMap = new Map(occList.map(o => [o.id, o]));
+      const occByTaskIdMap = new Map(occList.filter(o => o.taskId).map(o => [o.taskId!, o]));
 
       const hydratedTasks = (tasksRes.data || []).map(t => ({
         ...t,
@@ -229,8 +275,14 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         departmentName: t.departmentId ? deptMap.get(t.departmentId) || t.departmentName : undefined,
         objectiveTitle: t.objectiveId ? objMap.get(t.objectiveId) : undefined,
         kpiName: t.kpiId ? kpiMap.get(t.kpiId) : undefined,
+        recurrenceRule: t.recurrenceRuleId ? recMap.get(t.recurrenceRuleId) || null : null,
+        occurrence: t.occurrenceId
+          ? occByIdMap.get(t.occurrenceId) || null
+          : occByTaskIdMap.get(t.id) || null,
       }));
 
+      setRecurringSchedules(Array.from(recMap.values()));
+      setOccurrences(occList);
       setTasks(hydratedTasks);
       setProjects((projsRes.data || []).map(p => ({ ...p, clientName: clientNameMap.get(p.clientId) })));
       setObjectives(
@@ -325,14 +377,29 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const toggleCompleteTask = useCallback(
     async (task: TaskRecord) => {
       const nextStatus = task.statusKey === 'completed' ? 'todo' : 'completed';
-      if (task.recurrenceRuleId && nextStatus === 'completed') {
-        const res = await taskFilterLabelService.completeRecurringTaskAndAdvance(
-          task.id,
-          currentUser?.id || ''
-        );
-        if (!res.success) return { success: false, error: res.error?.message };
-        await refreshAll();
-        return { success: true };
+      if (task.recurrenceRuleId || task.occurrenceId) {
+        if (nextStatus === 'completed') {
+          const res = await recurringScheduleService.completeOccurrence({
+            taskId: task.id,
+            occurrenceId: task.occurrenceId,
+            actorUserId: currentUser?.id || '',
+            actorName: currentUser?.fullName,
+          });
+          if (!res.success) return { success: false, error: res.error?.message };
+          const msg = res.data?.feedbackMessage || `Completed "${task.title}"`;
+          setActionFeedback(msg);
+          await refreshAll();
+          return { success: true, feedbackMessage: msg };
+        } else {
+          const res = await recurringScheduleService.reopenOccurrence({
+            taskId: task.id,
+            occurrenceId: task.occurrenceId,
+          });
+          if (!res.success) return { success: false, error: res.error?.message };
+          setActionFeedback(`Reopened current occurrence of "${task.title}".`);
+          await refreshAll();
+          return { success: true };
+        }
       }
       return updateTask(
         task.id,
@@ -340,7 +407,85 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         nextStatus === 'completed' ? `Completed "${task.title}"` : `Reopened "${task.title}"`
       );
     },
-    [currentUser?.id, refreshAll, updateTask]
+    [currentUser?.id, currentUser?.fullName, refreshAll, updateTask]
+  );
+
+  const reconcileRecurringNow = useCallback(async () => {
+    const scope = currentUser?.role === 'super_admin' ? taskCompanyScope : currentUser?.clientId || '';
+    if (!scope) return;
+    await recurringScheduleService.reconcileSchedules(scope);
+    await refreshAll();
+  }, [currentUser?.role, currentUser?.clientId, taskCompanyScope, refreshAll]);
+
+  const createRecurringSchedule = useCallback(
+    async (payload: CreateRecurringSchedulePayload) => {
+      if (!currentUser) return { success: false, error: 'Authentication required.' };
+      const res = await recurringScheduleService.createRecurringSchedule(
+        payload,
+        { userId: currentUser.id, name: currentUser.fullName, role: currentUser.role },
+        callerScope
+      );
+      if (!res.success || !res.data) {
+        return { success: false, error: res.error?.message || 'Failed to create recurring schedule.' };
+      }
+      setActionFeedback(res.data.message);
+      await refreshAll();
+      return { success: true, rule: res.data.rule, message: res.data.message };
+    },
+    [currentUser, callerScope, refreshAll]
+  );
+
+  const skipOccurrence = useCallback(
+    async (taskId: string, occurrenceId?: string | null, reason?: string) => {
+      const res = await recurringScheduleService.skipOccurrence({ taskId, occurrenceId, reason });
+      if (!res.success) return { success: false, error: res.error?.message };
+      setActionFeedback(
+        res.data?.nextOccurrenceDate
+          ? `Occurrence skipped. Next scheduled for ${res.data.nextOccurrenceDate}.`
+          : 'Occurrence skipped.'
+      );
+      await refreshAll();
+      return { success: true };
+    },
+    [refreshAll]
+  );
+
+  const manageScheduleAction = useCallback(
+    async (
+      ruleId: string,
+      action: 'pause' | 'resume' | 'discontinue' | 'archive' | 'soft_delete' | 'edit_schedule',
+      payload: Record<string, any> = {}
+    ) => {
+      const res = await recurringScheduleService.manageScheduleAction(ruleId, action, payload);
+      if (!res.success) return { success: false, error: res.error?.message };
+      const labelsMap: Record<string, string> = {
+        pause: 'Recurring schedule paused.',
+        resume: 'Recurring schedule resumed.',
+        discontinue: 'Recurring schedule discontinued. Past history preserved.',
+        archive: 'Recurring schedule archived.',
+        soft_delete: 'Recurring schedule deleted.',
+        edit_schedule: 'Recurring schedule updated.',
+      };
+      setActionFeedback(labelsMap[action] || 'Schedule updated.');
+      await refreshAll();
+      return { success: true };
+    },
+    [refreshAll]
+  );
+
+  const editSingleOccurrence = useCallback(
+    async (
+      taskId: string,
+      occurrenceId: string | null | undefined,
+      patch: { title?: string; description?: string; primaryAssigneeId?: string | null; scheduledDate?: string | null; scheduledTime?: string | null; priority?: TaskRecord['priority']; notes?: string }
+    ) => {
+      const res = await recurringScheduleService.editSingleOccurrence(taskId, occurrenceId, patch, callerScope);
+      if (!res.success) return { success: false, error: res.error?.message };
+      setActionFeedback('Updated this occurrence only. Permanent recurring schedule unchanged.');
+      await refreshAll();
+      return { success: true };
+    },
+    [callerScope, refreshAll]
   );
 
   const executeUndo = useCallback(async () => {
@@ -404,6 +549,8 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       templates,
       approvals,
       notifications,
+      recurringSchedules,
+      occurrences,
       employees,
       departments,
       userPrefs,
@@ -413,6 +560,8 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isOffline,
       outboxCount: outboxItems.length,
       outboxItems,
+      actionFeedback,
+      dismissActionFeedback: () => setActionFeedback(null),
       activeLayout,
       setActiveLayout,
       selectedTaskId,
@@ -425,9 +574,14 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lastUndo,
       executeUndo,
       refreshAll,
+      reconcileRecurringNow,
       createTask,
+      createRecurringSchedule,
       updateTask,
       toggleCompleteTask,
+      skipOccurrence,
+      manageScheduleAction,
+      editSingleOccurrence,
       syncOfflineChanges,
       markNotificationRead,
       toggleFavorite,
@@ -443,6 +597,8 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       templates,
       approvals,
       notifications,
+      recurringSchedules,
+      occurrences,
       employees,
       departments,
       userPrefs,
@@ -451,6 +607,7 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       schemaError,
       isOffline,
       outboxItems,
+      actionFeedback,
       activeLayout,
       selectedTaskId,
       selectedTaskIds,
@@ -459,9 +616,14 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lastUndo,
       executeUndo,
       refreshAll,
+      reconcileRecurringNow,
       createTask,
+      createRecurringSchedule,
       updateTask,
       toggleCompleteTask,
+      skipOccurrence,
+      manageScheduleAction,
+      editSingleOccurrence,
       syncOfflineChanges,
       markNotificationRead,
       toggleFavorite,

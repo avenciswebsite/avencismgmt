@@ -8,6 +8,7 @@ import {
   Building2,
   CheckCircle2,
   MoveRight,
+  Repeat,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useWorkspace } from '../../../context/WorkspaceContext';
@@ -43,14 +44,14 @@ export const TaskKanbanLayout: React.FC<TaskKanbanLayoutProps> = ({
   const { currentUser } = useAuth();
   const { availableClients } = useWorkspace();
   const { openQuickAdd } = useModule();
-  const { employees, departments, projects, updateTask, openTaskDetail } = useTaskData();
+  const { employees, departments, projects, updateTask, toggleCompleteTask, openTaskDetail } = useTaskData();
 
   const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>({});
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
 
   const visibleTasks = useMemo(
-    () => tasks.filter(t => !t.isDeleted && !t.isArchived),
+    () => tasks.filter(t => !t.isDeleted && !t.isArchived && !t.isProjectedOccurrence),
     [tasks]
   );
 
@@ -160,6 +161,15 @@ export const TaskKanbanLayout: React.FC<TaskKanbanLayoutProps> = ({
     }
 
     if (groupBy === 'status') {
+      if (
+        (task.recurrenceRuleId || task.occurrenceId) &&
+        (targetColKey === 'completed' || (task.statusKey === 'completed' && targetColKey === 'todo'))
+      ) {
+        const res = await toggleCompleteTask(task);
+        if (!res.success && res.error) setBoardNotice(res.error);
+        else if (res.feedbackMessage) setBoardNotice(res.feedbackMessage);
+        return;
+      }
       const res = await updateTask(taskId, { statusKey: targetColKey as TaskStatusKey }, `Moved to ${targetColKey}`);
       if (!res.success && res.error) setBoardNotice(res.error);
     } else if (groupBy === 'priority') {
@@ -267,7 +277,18 @@ export const TaskKanbanLayout: React.FC<TaskKanbanLayoutProps> = ({
                         onClick={() => openTaskDetail(task.id)}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] font-bold text-secondary">{task.taskRef}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-secondary">{task.taskRef}</span>
+                            {task.recurrenceRuleId && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-secondary/10 text-secondary text-[9px] font-bold capitalize"
+                                title={task.recurrenceRule?.ruleSummary || 'Recurring occurrence'}
+                              >
+                                <Repeat className="w-2.5 h-2.5" />
+                                {task.recurrenceRule?.frequency?.replace('_', ' ') || 'Recurring'}
+                              </span>
+                            )}
+                          </div>
                           <PriorityBadge priority={task.priority} compact />
                         </div>
 

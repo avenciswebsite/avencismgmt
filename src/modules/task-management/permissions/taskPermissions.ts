@@ -381,3 +381,17 @@ export function isTaskOverdue(task: Pick<TaskRecord, 'statusKey' | 'scheduledDat
   }
   return false;
 }
+
+export function canUserManageRecurringSchedule(
+  user: User | null | undefined,
+  rule?: { clientId: string; createdBy?: string | null; assignmentScope?: string } | null
+): boolean {
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  if (rule && user.clientId && rule.clientId !== user.clientId) return false;
+  if (['client_admin', 'hr_admin', 'client_manager', 'location_manager'].includes(user.role)) {
+    return true;
+  }
+  if (!rule) return false;
+  return rule.createdBy === user.id && rule.assignmentScope === 'personal';
+}

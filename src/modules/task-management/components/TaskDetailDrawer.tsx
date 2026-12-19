@@ -23,6 +23,11 @@ import {
   AlertTriangle,
   ExternalLink,
   Loader2,
+  Repeat,
+  PauseCircle,
+  PlayCircle,
+  StopCircle,
+  SkipForward,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useModule } from '../../../context/ModuleContext';
@@ -44,8 +49,15 @@ import {
   TaskStatusKey,
 } from '../types';
 import { PriorityBadge, StatusBadge } from './PriorityBadge';
-import { canUserEditTask, canUserReassignTask, isTaskOverdue } from '../permissions/taskPermissions';
+import {
+  canUserEditTask,
+  canUserManageRecurringSchedule,
+  canUserReassignTask,
+  isTaskOverdue,
+} from '../permissions/taskPermissions';
 import { sanitizeAndFormatComment } from '../utils/sanitize';
+import { formatRecurrenceSummary } from '../utils/recurrenceEngine';
+import { RecurringScheduleModal } from './RecurringScheduleModal';
 
 export const TaskDetailDrawer: React.FC = () => {
   const { currentUser } = useAuth();
@@ -58,18 +70,26 @@ export const TaskDetailDrawer: React.FC = () => {
     labels,
     employees,
     departments,
+    occurrences,
     moduleSettings,
     selectedTaskId,
     closeTaskDetail,
     openTaskDetail,
     updateTask,
     toggleCompleteTask,
+    skipOccurrence,
+    manageScheduleAction,
+    editSingleOccurrence,
     refreshAll,
   } = useTaskData();
 
   const task = useMemo(() => tasks.find(t => t.id === selectedTaskId) || null, [tasks, selectedTaskId]);
 
-  const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'files' | 'activity'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'history' | 'comments' | 'files' | 'activity'>('details');
+  const [editScope, setEditScope] = useState<'single' | 'future'>('single');
+  const [showEditRuleModal, setShowEditRuleModal] = useState(false);
+  const [skipReasonInput, setSkipReasonInput] = useState('');
+  const [showSkipPrompt, setShowSkipPrompt] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
   const [checklists, setChecklists] = useState<TaskChecklistItem[]>([]);
@@ -131,7 +151,14 @@ export const TaskDetailDrawer: React.FC = () => {
 
   const canEdit = canUserEditTask(currentUser, task, moduleSettings);
   const canReassign = canUserReassignTask(currentUser, task, moduleSettings);
+  const canManageSchedule = canUserManageRecurringSchedule(currentUser, task.recurrenceRule);
   const overdue = isTaskOverdue(task);
+  const ruleOccurrences = useMemo(() => {
+    if (!task.recurrenceRuleId) return [];
+    return occurrences
+      .filter(o => o.recurrenceRuleId === task.recurrenceRuleId)
+      .sort((a, b) => b.occurrenceDate.localeCompare(a.occurrenceDate) || b.occurrenceIndex - a.occurrenceIndex);
+  }, [occurrences, task.recurrenceRuleId]);
 
   const subtasks = tasks.filter(t => t.parentTaskId === task.id && !t.isDeleted);
   const tenantEmployees = employees.filter(e => e.client_id === task.clientId && e.status === 'ACTIVE');
@@ -148,6 +175,34 @@ export const TaskDetailDrawer: React.FC = () => {
 
   const handleSaveField = async (patch: any, label?: string) => {
     setFeedback(null);
+    if (task.recurrenceRuleId && editScope === 'future' && canManageSchedule) {
+      const rulePayload: Record<string, any> = {};
+      if (patch.title !== undefined) rulePayload.title = patch.title;
+      if (patch.description !== undefined) rulePayload.description = patch.description;
+      if (patch.primaryAssigneeId !== undefined) rulePayload.primary_assignee_id = patch.primaryAssigneeId;
+      if (patch.departmentId !== undefined) rulePayload.department_id = patch.departmentId;
+      if (patch.projectId !== undefined) rulePayload.project_id = patch.projectId;
+      if (patch.priority !== undefined) rulePayload.priority = patch.priority;
+      if (patch.scheduledTime !== undefined) rulePayload.scheduled_time = patch.scheduledTime;
+      if (Object.keys(rulePayload).length > 0) {
+        const sRes = await manageScheduleAction(task.recurrenceRuleId, 'edit_schedule', rulePayload);
+        if (!sRes.success) {
+          setFeedback({ type: 'error', message: sRes.error || 'Failed to update schedule.' });
+        } else {
+          setFeedback({ type: 'success', message: 'Updated recurring schedule & future occurrences.' });
+        }
+        return;
+      }
+    }
+    if (task.recurrenceRuleId && (patch.title !== undefined || patch.description !== undefined || patch.primaryAssigneeId !== undefined || patch.scheduledDate !== undefined || patch.scheduledTime !== undefined || patch.priority !== undefined)) {
+      const eRes = await editSingleOccurrence(task.id, task.occurrenceId, patch);
+      if (!eRes.success) {
+        setFeedback({ type: 'error', message: eRes.error || 'Failed to update occurrence.' });
+      } else {
+        setFeedback({ type: 'success', message: 'Updated this occurrence only. Schedule rules unchanged.' });
+      }
+      return;
+    }
     const res = await updateTask(task.id, { ...patch, expectedVersion: task.version }, label);
     if (!res.success) {
       setFeedback({ type: 'error', message: res.error || 'Failed to update task.' });
@@ -341,10 +396,25 @@ export const TaskDetailDrawer: React.FC = () => {
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => toggleCompleteTask(task)}
+              onClick={async () => {
+                const res = await toggleCompleteTask(task);
+                if (res.feedbackMessage) {
+                  setFeedback({ type: 'success', message: res.feedbackMessage });
+                } else if (!res.success && res.error) {
+                  setFeedback({ type: 'error', message: res.error });
+                }
+              }}
               disabled={!canEdit}
               className="text-primary hover:text-accent transition-colors shrink-0"
-              title={task.statusKey === 'completed' ? 'Reopen task' : 'Complete task'}
+              title={
+                task.recurrenceRuleId
+                  ? task.statusKey === 'completed'
+                    ? 'Reopen this occurrence'
+                    : 'Complete this occurrence only'
+                  : task.statusKey === 'completed'
+                  ? 'Reopen task'
+                  : 'Complete task'
+              }
             >
               {task.statusKey === 'completed' ? (
                 <CheckCircle2 className="w-5 h-5 text-success" />
@@ -404,19 +474,21 @@ export const TaskDetailDrawer: React.FC = () => {
         </div>
 
         {/* Tab Strip */}
-        <div className="px-5 border-b border-surface-container-high flex items-center gap-4 bg-white text-xs font-bold">
-          {(['details', 'comments', 'files', 'activity'] as const).map(tab => (
+        <div className="px-5 border-b border-surface-container-high flex items-center gap-4 bg-white text-xs font-bold overflow-x-auto">
+          {(['details', ...(task.recurrenceRuleId ? (['history'] as const) : []), 'comments', 'files', 'activity'] as const).map(tab => (
             <button
               key={tab}
               type="button"
-              onClick={() => setActiveTab(tab)}
-              className={`py-2.5 border-b-2 capitalize transition-colors ${
+              onClick={() => setActiveTab(tab as any)}
+              className={`py-2.5 border-b-2 capitalize transition-colors shrink-0 ${
                 activeTab === tab
                   ? 'border-accent text-primary'
                   : 'border-transparent text-on-surface-variant hover:text-primary'
               }`}
             >
-              {tab === 'comments'
+              {tab === 'history'
+                ? `History (${ruleOccurrences.length})`
+                : tab === 'comments'
                 ? `Comments (${comments.length})`
                 : tab === 'files'
                 ? `Attachments (${attachments.length})`
@@ -453,6 +525,131 @@ export const TaskDetailDrawer: React.FC = () => {
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {task.recurrenceRule && (
+            <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-primary">
+                    <Repeat className="w-3.5 h-3.5 text-accent" />
+                    <span>Permanent Recurring Responsibility</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white border border-primary/20 text-[10px] uppercase">
+                      {task.recurrenceRule.scheduleStatus}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-on-surface-variant">
+                    {task.recurrenceRule.ruleSummary || formatRecurrenceSummary(task.recurrenceRule)}
+                    {task.recurrenceRule.nextOccurrenceDate && ` • Next: ${task.recurrenceRule.nextOccurrenceDate}`}
+                  </div>
+                  <div className="text-[10px] font-semibold text-secondary">
+                    Completing marks this occurrence only; the schedule stays active.
+                  </div>
+                </div>
+              </div>
+
+              {/* Occurrence vs Schedule Controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {task.statusKey !== 'completed' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSkipPrompt(v => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-outline-variant/60 text-[11px] font-semibold text-on-surface hover:bg-amber-50"
+                  >
+                    <SkipForward className="w-3 h-3 text-amber-700" />
+                    <span>Skip Occurrence</span>
+                  </button>
+                )}
+
+                {canManageSchedule && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowEditRuleModal(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-outline-variant/60 text-[11px] font-semibold text-primary hover:bg-surface-container-low"
+                    >
+                      <span>Edit Schedule Rules</span>
+                    </button>
+
+                    {task.recurrenceRule.scheduleStatus === 'active' ? (
+                      <button
+                        type="button"
+                        onClick={() => manageScheduleAction(task.recurrenceRule!.id, 'pause')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800"
+                      >
+                        <PauseCircle className="w-3 h-3" /> Pause Schedule
+                      </button>
+                    ) : task.recurrenceRule.scheduleStatus === 'paused' ? (
+                      <button
+                        type="button"
+                        onClick={() => manageScheduleAction(task.recurrenceRule!.id, 'resume')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800"
+                      >
+                        <PlayCircle className="w-3 h-3" /> Resume Schedule
+                      </button>
+                    ) : null}
+
+                    {task.recurrenceRule.scheduleStatus !== 'discontinued' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await manageScheduleAction(task.recurrenceRule!.id, 'discontinue');
+                          setFeedback({ type: 'success', message: 'Schedule stopped. Historical records preserved.' });
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-[11px] font-semibold text-orange-800"
+                      >
+                        <StopCircle className="w-3 h-3" /> Stop Repeating
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {canManageSchedule && (
+                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-primary/15 text-[11px]">
+                  <span className="font-bold text-primary">Edit Scope when saving fields below:</span>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={editScope === 'single'}
+                      onChange={() => setEditScope('single')}
+                    />
+                    <span>This occurrence only</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={editScope === 'future'}
+                      onChange={() => setEditScope('future')}
+                    />
+                    <span>This &amp; future occurrences (Schedule)</span>
+                  </label>
+                </div>
+              )}
+
+              {showSkipPrompt && (
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={skipReasonInput}
+                    onChange={e => setSkipReasonInput(e.target.value)}
+                    placeholder="Reason for skipping this occurrence..."
+                    className="flex-1 px-2.5 py-1 rounded-lg border border-outline-variant/60 bg-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await skipOccurrence(task.id, task.occurrenceId, skipReasonInput);
+                      setShowSkipPrompt(false);
+                      setSkipReasonInput('');
+                    }}
+                    className="px-3 py-1 rounded-lg bg-amber-600 text-white text-xs font-bold"
+                  >
+                    Confirm Skip
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1091,6 +1288,56 @@ export const TaskDetailDrawer: React.FC = () => {
             </div>
           )}
 
+          {activeTab === 'history' && (
+            <div className="space-y-2.5">
+              <div className="text-xs text-on-surface-variant">
+                Full compliance history for this permanent recurring responsibility. Completing an occurrence logs history without erasing earlier periods.
+              </div>
+              {ruleOccurrences.length === 0 ? (
+                <p className="text-xs text-on-surface-variant text-center py-6">No occurrence records yet.</p>
+              ) : (
+                ruleOccurrences.map(occ => (
+                  <div
+                    key={occ.id}
+                    className="p-3 rounded-xl bg-surface-container-low border border-surface-container-high flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-primary">
+                        {occ.occurrenceDate}
+                        {occ.periodEnd && occ.periodEnd !== occ.occurrenceDate && (
+                          <span className="ml-1.5 font-normal text-[11px] text-on-surface-variant">
+                            ({occ.periodStart} to {occ.periodEnd})
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-on-surface-variant">
+                        Owner: {occ.assigneeNameSnapshot || task.primaryAssigneeName || 'Assigned'}
+                        {occ.completedAt && ` • Done ${new Date(occ.completedAt).toLocaleString()}`}
+                        {occ.completedByName && ` by ${occ.completedByName}`}
+                        {occ.skippedReason && ` • Skipped: ${occ.skippedReason}`}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        occ.status === 'completed'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : occ.status === 'missed'
+                          ? 'bg-red-100 text-red-800'
+                          : occ.status === 'overdue'
+                          ? 'bg-orange-100 text-orange-800'
+                          : occ.status === 'skipped'
+                          ? 'bg-slate-100 text-slate-700'
+                          : 'bg-sky-100 text-sky-800'
+                      }`}
+                    >
+                      {occ.isLate && occ.status === 'completed' ? 'Completed (Late)' : occ.status}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
           {activeTab === 'activity' && (
             <div className="space-y-2.5">
               {activity.length === 0 ? (
@@ -1110,6 +1357,14 @@ export const TaskDetailDrawer: React.FC = () => {
           )}
         </div>
       </div>
+
+      {task.recurrenceRule && (
+        <RecurringScheduleModal
+          isOpen={showEditRuleModal}
+          onClose={() => setShowEditRuleModal(false)}
+          editingRule={task.recurrenceRule}
+        />
+      )}
     </div>
   );
 };

@@ -110,19 +110,94 @@ export function parseNaturalLanguageTask(rawInput: string, referenceDate = new D
     working = working.replace(assignMatch[0], ' ');
   }
 
-  // 7. Recurrence rules
+  // 7. Recurrence rules (daily, working days, fixed & flexible weekly/monthly)
   const lastWorkingMatch = working.match(/\b(?:on\s+the\s+)?last\s+working\s+day\s+of\s+every\s+month\b/i);
+  const firstWorkingMatch = working.match(/\b(?:on\s+the\s+)?first\s+working\s+day\s+of\s+every\s+month\b/i);
+  const lastDayMonthMatch = working.match(/\b(?:on\s+the\s+)?last\s+day\s+of\s+every\s+month\b/i);
+  const firstDayMonthMatch = working.match(/\b(?:on\s+the\s+)?first\s+day\s+of\s+every\s+month\b/i);
+  const monthDateMatch =
+    working.match(/\bevery\s+month\s+on\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\b/i) ||
+    working.match(/\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+of\s+every\s+month\b/i);
+  const onceWeekMatch = working.match(/\b(?:once\s+(?:a|every)\s+week|flexible\s+weekly)\b/i);
+  const onceMonthMatch = working.match(/\b(?:once\s+(?:a|every)\s+month|flexible\s+monthly)\b/i);
+
   if (lastWorkingMatch) {
     recurrence = {
       frequency: 'monthly',
       intervalValue: 1,
-      monthDay: 31,
+      monthDay: -1,
+      monthlyRule: 'last_working_day',
       useWorkingDaysOnly: true,
       scheduleMode: 'fixed',
-      ruleSummary: 'Last working day of every month',
+      ruleSummary: 'Repeats on the last working day of every month',
     };
     parsedTokens.push({ label: 'Last working day monthly', kind: 'recurrence' });
     working = working.replace(lastWorkingMatch[0], ' ');
+  } else if (firstWorkingMatch) {
+    recurrence = {
+      frequency: 'monthly',
+      intervalValue: 1,
+      monthDay: 1,
+      monthlyRule: 'first_working_day',
+      useWorkingDaysOnly: true,
+      scheduleMode: 'fixed',
+      ruleSummary: 'Repeats on the first working day of every month',
+    };
+    parsedTokens.push({ label: 'First working day monthly', kind: 'recurrence' });
+    working = working.replace(firstWorkingMatch[0], ' ');
+  } else if (lastDayMonthMatch) {
+    recurrence = {
+      frequency: 'monthly',
+      intervalValue: 1,
+      monthDay: -1,
+      monthlyRule: 'last_day',
+      scheduleMode: 'fixed',
+      ruleSummary: 'Repeats on the last day of every month',
+    };
+    parsedTokens.push({ label: 'Last day monthly', kind: 'recurrence' });
+    working = working.replace(lastDayMonthMatch[0], ' ');
+  } else if (firstDayMonthMatch) {
+    recurrence = {
+      frequency: 'monthly',
+      intervalValue: 1,
+      monthDay: 1,
+      monthlyRule: 'first_day',
+      scheduleMode: 'fixed',
+      ruleSummary: 'Repeats on the 1st day of every month',
+    };
+    parsedTokens.push({ label: 'First day monthly', kind: 'recurrence' });
+    working = working.replace(firstDayMonthMatch[0], ' ');
+  } else if (monthDateMatch) {
+    const dom = Math.min(31, Math.max(1, parseInt(monthDateMatch[1], 10)));
+    recurrence = {
+      frequency: 'monthly',
+      intervalValue: 1,
+      monthDay: dom,
+      monthlyRule: 'specific_date',
+      scheduleMode: 'fixed',
+      ruleSummary: `Repeats monthly on day ${dom}`,
+    };
+    parsedTokens.push({ label: `Monthly day ${dom}`, kind: 'recurrence' });
+    working = working.replace(monthDateMatch[0], ' ');
+  } else if (onceWeekMatch) {
+    recurrence = {
+      frequency: 'weekly',
+      intervalValue: 1,
+      scheduleMode: 'flexible_period',
+      ruleSummary: 'Must be completed once every week',
+    };
+    parsedTokens.push({ label: 'Once every week (flexible)', kind: 'recurrence' });
+    working = working.replace(onceWeekMatch[0], ' ');
+  } else if (onceMonthMatch) {
+    recurrence = {
+      frequency: 'monthly',
+      intervalValue: 1,
+      monthlyRule: 'flexible_month',
+      scheduleMode: 'flexible_period',
+      ruleSummary: 'Must be completed once every month',
+    };
+    parsedTokens.push({ label: 'Once every month (flexible)', kind: 'recurrence' });
+    working = working.replace(onceMonthMatch[0], ' ');
   } else {
     const everyNMatch = working.match(/\bevery\s+(\d+)\s+(days?|weeks?|months?)\b/i);
     const everyDayMatch = working.match(/\bevery\s+(day|daily|weekday|weekdays|working\s+day|working\s+days)\b/i);
@@ -133,11 +208,11 @@ export function parseNaturalLanguageTask(rawInput: string, referenceDate = new D
       const n = Math.max(1, parseInt(everyNMatch[1], 10));
       const unit = everyNMatch[2].toLowerCase();
       if (unit.startsWith('day')) {
-        recurrence = { frequency: 'every_n_days', intervalValue: n, ruleSummary: `Every ${n} days` };
+        recurrence = { frequency: 'every_n_days', intervalValue: n, scheduleMode: 'fixed', ruleSummary: `Every ${n} days` };
       } else if (unit.startsWith('week')) {
-        recurrence = { frequency: 'every_n_weeks', intervalValue: n, ruleSummary: `Every ${n} weeks` };
+        recurrence = { frequency: 'every_n_weeks', intervalValue: n, scheduleMode: 'fixed', ruleSummary: `Every ${n} weeks` };
       } else {
-        recurrence = { frequency: 'monthly', intervalValue: n, ruleSummary: `Every ${n} months` };
+        recurrence = { frequency: 'monthly', intervalValue: n, monthlyRule: 'specific_date', scheduleMode: 'fixed', ruleSummary: `Every ${n} months` };
       }
       parsedTokens.push({ label: recurrence.ruleSummary!, kind: 'recurrence' });
       working = working.replace(everyNMatch[0], ' ');
@@ -148,7 +223,8 @@ export function parseNaturalLanguageTask(rawInput: string, referenceDate = new D
         frequency: workOnly ? 'working_days' : 'daily',
         intervalValue: 1,
         useWorkingDaysOnly: workOnly,
-        ruleSummary: workOnly ? 'Every working day' : 'Daily',
+        scheduleMode: 'fixed',
+        ruleSummary: workOnly ? 'Repeats every working day' : 'Repeats every day',
       };
       parsedTokens.push({ label: recurrence.ruleSummary!, kind: 'recurrence' });
       working = working.replace(everyDayMatch[0], ' ');
@@ -158,7 +234,8 @@ export function parseNaturalLanguageTask(rawInput: string, referenceDate = new D
         frequency: 'weekly',
         intervalValue: 1,
         weekdays: [dayIdx],
-        ruleSummary: `Every ${everyWeekdayMatch[1]}`,
+        scheduleMode: 'fixed',
+        ruleSummary: `Repeats every ${everyWeekdayMatch[1]}`,
       };
       scheduledDate = formatDateLocal(nextWeekdayDate(dayIdx, referenceDate, false));
       parsedTokens.push({ label: recurrence.ruleSummary!, kind: 'recurrence' });
@@ -172,7 +249,7 @@ export function parseNaturalLanguageTask(rawInput: string, referenceDate = new D
         : rawP.includes('quarter')
         ? 'quarterly'
         : 'yearly';
-      recurrence = { frequency: freq, intervalValue: 1, ruleSummary: `Every ${freq}` };
+      recurrence = { frequency: freq, intervalValue: 1, scheduleMode: 'fixed', ruleSummary: `Every ${freq}` };
       parsedTokens.push({ label: recurrence.ruleSummary!, kind: 'recurrence' });
       working = working.replace(everyPeriodMatch[0], ' ');
     }

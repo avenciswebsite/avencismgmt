@@ -13,22 +13,28 @@ import { useModule } from '../../../context/ModuleContext';
 import { useTaskData } from '../context/TaskDataContext';
 import {
   EmployeeWorkloadSummary,
+  recurringScheduleService,
   taskCollaborationService,
   taskNotificationAnalyticsService,
 } from '../services';
 import { TaskActivityLog } from '../types';
 import { downloadCsvFile, generateIcsFromTasks } from '../utils/sanitize';
+import { Repeat } from 'lucide-react';
 
 export const PerformanceWorkloadPage: React.FC<{
   initialTab?: 'workload' | 'performance' | 'reports' | 'activity';
 }> = ({ initialTab = 'workload' }) => {
   const { currentUser } = useAuth();
   const { taskCompanyScope, resolvedCompanyName } = useModule();
-  const { tasks, departments, openTaskDetail } = useTaskData();
+  const { tasks, departments, employees, recurringSchedules, occurrences, openTaskDetail } = useTaskData();
 
   const [tab, setTab] = useState<'workload' | 'performance' | 'reports' | 'activity'>(initialTab);
   const [workload, setWorkload] = useState<EmployeeWorkloadSummary[]>([]);
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
+  const [recEmpFilter, setRecEmpFilter] = useState<string>('ALL');
+  const [recFreqFilter, setRecFreqFilter] = useState<string>('ALL');
+  const [recDateFrom, setRecDateFrom] = useState<string>('');
+  const [recDateTo, setRecDateTo] = useState<string>('');
   const [activityLogs, setActivityLogs] = useState<TaskActivityLog[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -60,6 +66,18 @@ export const PerformanceWorkloadPage: React.FC<{
   const filteredWorkload = useMemo(
     () => (deptFilter === 'ALL' ? workload : workload.filter(w => w.departmentId === deptFilter)),
     [workload, deptFilter]
+  );
+
+  const recurringCompliance = useMemo(
+    () =>
+      recurringScheduleService.computeRecurringCompliance(recurringSchedules, occurrences, {
+        departmentId: deptFilter,
+        employeeId: recEmpFilter,
+        frequency: recFreqFilter,
+        dateFrom: recDateFrom || undefined,
+        dateTo: recDateTo || undefined,
+      }),
+    [recurringSchedules, occurrences, deptFilter, recEmpFilter, recFreqFilter, recDateFrom, recDateTo]
   );
 
   const deptSummary = useMemo(() => {
@@ -205,6 +223,103 @@ export const PerformanceWorkloadPage: React.FC<{
             </span>
           </div>
 
+          {tab === 'performance' && (
+            <div className="bg-surface-container-lowest p-4 rounded-xl border border-primary/20 space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-serif font-bold text-primary">
+                    <Repeat className="w-4 h-4 text-accent" />
+                    <span>Recurring Responsibility Compliance</span>
+                  </div>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Calculated strictly from completed, missed &amp; overdue periods (authorized skips &amp; pauses excluded). Not linked to payroll deductions.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={recFreqFilter}
+                    onChange={e => setRecFreqFilter(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                  >
+                    <option value="ALL">All Cadences</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                  <select
+                    value={recEmpFilter}
+                    onChange={e => setRecEmpFilter(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                  >
+                    <option value="ALL">All Employees</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.first_name} {emp.last_name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={recDateFrom}
+                    onChange={e => setRecDateFrom(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                    title="From date"
+                  />
+                  <input
+                    type="date"
+                    value={recDateTo}
+                    onChange={e => setRecDateTo(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-outline-variant/50 bg-white text-xs"
+                    title="To date"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="p-3 rounded-lg bg-white border border-surface-container-high">
+                  <div className="text-[10px] font-bold uppercase text-on-surface-variant">Active Schedules</div>
+                  <div className="text-lg font-bold text-primary mt-0.5">{recurringCompliance.totalActiveSchedules}</div>
+                  <div className="text-[10px] text-on-surface-variant">
+                    D:{recurringCompliance.dailySchedules} • W:{recurringCompliance.weeklySchedules} • M:{recurringCompliance.monthlySchedules}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-white border border-surface-container-high">
+                  <div className="text-[10px] font-bold uppercase text-on-surface-variant">Completion Rate</div>
+                  <div className="text-lg font-bold text-emerald-700 mt-0.5">{recurringCompliance.completionRatePercent}%</div>
+                  <div className="text-[10px] text-on-surface-variant">
+                    {recurringCompliance.completedOccurrences} / {recurringCompliance.applicableFinishedPeriods} periods
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-white border border-surface-container-high">
+                  <div className="text-[10px] font-bold uppercase text-on-surface-variant">On-Time Rate</div>
+                  <div className="text-lg font-bold text-primary mt-0.5">{recurringCompliance.onTimeRatePercent}%</div>
+                  <div className="text-[10px] text-on-surface-variant">
+                    On-time: {recurringCompliance.onTimeCompletedCount} • Late: {recurringCompliance.lateCompletedCount}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-white border border-surface-container-high">
+                  <div className="text-[10px] font-bold uppercase text-on-surface-variant">Pending Current</div>
+                  <div className="text-lg font-bold text-sky-700 mt-0.5">{recurringCompliance.pendingOccurrences}</div>
+                  <div className="text-[10px] text-on-surface-variant">Paused: {recurringCompliance.pausedSchedules}</div>
+                </div>
+                <div className="p-3 rounded-lg bg-white border border-surface-container-high">
+                  <div className="text-[10px] font-bold uppercase text-on-surface-variant">Missed / Overdue</div>
+                  <div className="text-lg font-bold text-red-700 mt-0.5">
+                    {recurringCompliance.missedOccurrences + recurringCompliance.overdueOccurrences}
+                  </div>
+                  <div className="text-[10px] text-on-surface-variant">
+                    Missed: {recurringCompliance.missedOccurrences} • Overdue: {recurringCompliance.overdueOccurrences}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-white border border-surface-container-high">
+                  <div className="text-[10px] font-bold uppercase text-on-surface-variant">Approved Skips</div>
+                  <div className="text-lg font-bold text-slate-700 mt-0.5">{recurringCompliance.skippedOccurrences}</div>
+                  <div className="text-[10px] text-on-surface-variant">Excluded from rate</div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'performance' && deptSummary.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {deptSummary.map(ds => (
@@ -281,6 +396,24 @@ export const PerformanceWorkloadPage: React.FC<{
           {[
             { title: 'Company Task Registry Export (.csv)', desc: 'All authorized tasks with status, priority, dates, and assignee.', action: () => downloadCsvFile('company_tasks.csv', ['Ref', 'Title', 'Company', 'Status', 'Priority', 'Scheduled', 'Deadline'], tasks.map(t => [t.taskRef, t.title, t.clientName || t.clientId, t.statusKey, t.priority, t.scheduledDate || '', t.hardDeadline || ''])) },
             { title: 'Overdue & Escalation Report (.csv)', desc: 'Tasks past scheduled work date or hard deadline.', action: () => handleExportReport() },
+            {
+              title: 'Recurring To-Dos Compliance Report (.csv)',
+              desc: 'Historical occurrences with completion timestamps, late flags, missed & skipped status.',
+              action: () =>
+                downloadCsvFile(
+                  `avencis_recurring_compliance_${new Date().toISOString().slice(0, 10)}.csv`,
+                  ['Schedule ID', 'Occurrence Date', 'Status', 'Assignee Snapshot', 'Late', 'Completed At', 'Skipped Reason'],
+                  occurrences.map(o => [
+                    o.recurrenceRuleId,
+                    o.occurrenceDate,
+                    o.status,
+                    o.assigneeNameSnapshot || o.assigneeId || 'Company/Dept',
+                    o.isLate ? 'Yes' : 'No',
+                    o.completedAt || '',
+                    o.skippedReason || '',
+                  ])
+                ),
+            },
             { title: 'Calendar Feed Export (.ics)', desc: 'Subscribe or import scheduled tasks into Google/Outlook Calendar.', action: () => handleExportIcs() },
             { title: 'Print Executive Operational Summary', desc: 'Print-friendly layout using browser print engine.', action: () => window.print() },
           ].map(rep => (
