@@ -27,7 +27,15 @@ export type TaskType =
 
 export type AssignmentScope = 'individual' | 'department' | 'company' | 'personal';
 
-export type TaskVisibility = 'company' | 'department' | 'project' | 'private_personal';
+export type TaskContextType = 'personal' | 'avencis' | 'client';
+
+export type TaskVisibility =
+  | 'company'
+  | 'department'
+  | 'project'
+  | 'private_personal'
+  | 'avencis_internal'
+  | 'client_visible';
 
 export type ApprovalStatus =
   | 'not_required'
@@ -96,6 +104,8 @@ export interface TaskRecurrenceRule {
   id: string;
   clientId: string;
   clientName?: string;
+  contextType?: TaskContextType;
+  assigneeUserId?: string | null;
   sourceTaskId?: string | null;
   title: string;
   description?: string | null;
@@ -267,12 +277,14 @@ export interface TaskRecord {
   id: string;
   clientId: string;
   clientName?: string;
+  contextType?: TaskContextType;
   taskRef: string;
   title: string;
   description?: string;
   taskType: TaskType;
   assignmentScope: AssignmentScope;
   primaryAssigneeId?: string | null; // employee_id
+  assigneeUserId?: string | null; // user_profiles.id
   primaryAssigneeName?: string;
   creatorUserId: string;
   creatorName?: string;
@@ -767,9 +779,11 @@ export interface TaskExternalIntegration {
 
 export interface TaskFilterParams {
   clientId?: string | 'ALL';
+  contextType?: TaskContextType;
   departmentId?: string;
   workLocationId?: string;
   primaryAssigneeId?: string;
+  assigneeUserId?: string;
   creatorUserId?: string;
   projectId?: string;
   objectiveId?: string;

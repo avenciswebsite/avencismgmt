@@ -64,7 +64,8 @@ export const EmployeeDirectory: React.FC = () => {
   const canViewCompensation = currentUser && ['super_admin', 'client_admin', 'payroll_admin'].includes(currentUser.role);
   const canOnboard = currentUser && ['super_admin', 'client_admin', 'hr_admin'].includes(currentUser.role);
   const canEdit = currentUser && ['super_admin', 'client_admin', 'hr_admin', 'payroll_admin'].includes(currentUser.role);
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
+  const isSystemOwner = Boolean(currentUser?.isSystemOwner);
 
   const userRole = currentUser?.role;
   const userClientId = currentUser?.clientId || effectiveClientId;
@@ -580,7 +581,7 @@ export const EmployeeDirectory: React.FC = () => {
                                 </button>
                               )}
 
-                              {isSuperAdmin && emp.id !== userEmpId && (
+                              {isSystemOwner && emp.id !== userEmpId && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -592,7 +593,7 @@ export const EmployeeDirectory: React.FC = () => {
                                       subtitle: `ID: ${emp.employee_code} • ${emp.designation}`,
                                     });
                                   }}
-                                  title="Super Admin: Permanently Wipe Employee & All History"
+                                  title="System Owner Only: Permanently Wipe Employee & All History"
                                   className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white border border-red-700 transition-colors flex items-center space-x-1 text-xs font-bold cursor-pointer shadow-sm"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useModule } from '../../context/ModuleContext';
 import { policyService, ClientCardSummary } from '../../services';
 import { 
   Building2, 
@@ -20,6 +21,7 @@ import {
 export const ClientDirectoryView: React.FC = () => {
   const { currentUser } = useAuth();
   const { clients, switchClient, isLoadingWorkspace, workspaceError, refreshWorkspace } = useWorkspace();
+  const { clientModuleConfigs } = useModule();
   const navigate = useNavigate();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -310,25 +312,66 @@ export const ClientDirectoryView: React.FC = () => {
                   </div>
 
                   <div className="text-xs space-y-1.5">
+                    {(() => {
+                      const modCfg = clientModuleConfigs[client.id] || {
+                        attendance_workforce: true,
+                        payroll: true,
+                        task_management: true,
+                        mom: true,
+                      };
+                      const enabledLabels = [
+                        modCfg.attendance_workforce && 'Attendance',
+                        modCfg.payroll && 'Payroll',
+                        modCfg.task_management && 'Tasks',
+                        modCfg.mom && 'MOM',
+                      ].filter(Boolean) as string[];
+                      return (
+                        <div className="flex flex-wrap items-center gap-1 pb-1">
+                          {enabledLabels.length > 0 ? (
+                            enabledLabels.map(lbl => (
+                              <span
+                                key={lbl}
+                                className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[10px] font-bold"
+                              >
+                                {lbl}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant text-[10px] font-semibold">
+                              Avencis Context Only
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between">
                       <span className="text-on-surface-variant">Policy Health:</span>
-                      <span
-                        className={`inline-flex items-center gap-1 font-semibold text-[11px] ${
-                          isPolicyConfigured ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {isPolicyConfigured ? (
-                          <>
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>20 Domains Configured</span>
-                          </>
-                        ) : (
-                          <>
-                            <AlertCircle className="w-3.5 h-3.5" />
-                            <span>Action Required (Unconfigured)</span>
-                          </>
-                        )}
-                      </span>
+                      {(() => {
+                        const modCfg = clientModuleConfigs[client.id];
+                        const needsPolicy = !modCfg || modCfg.attendance_workforce || modCfg.payroll;
+                        if (!needsPolicy) {
+                          return <span className="text-on-surface-variant font-medium text-[11px]">Not Required (Consultancy)</span>;
+                        }
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold text-[11px] ${
+                              isPolicyConfigured ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {isPolicyConfigured ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>20 Domains Configured</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertCircle className="w-3.5 h-3.5" />
+                                <span>Action Required (Unconfigured)</span>
+                              </>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-on-surface-variant">Primary Operating Entity:</span>

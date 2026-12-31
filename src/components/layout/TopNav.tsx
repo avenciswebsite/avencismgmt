@@ -23,7 +23,8 @@ import {
   Globe,
   Layers,
   Home,
-  Calendar
+  Calendar,
+  User as UserIcon
 } from 'lucide-react';
 
 interface WfmNotificationItem {
@@ -282,8 +283,26 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
               {showClientDropdown && (
                 <div className="absolute top-full left-0 mt-1.5 w-72 bg-white rounded-xl shadow-elevated border border-surface-container-high p-2 z-50">
                   <div className="text-[11px] font-bold text-on-surface-variant uppercase px-2 py-1">
-                    Task & KPI Company Scope
+                    Task &amp; KPI Context Scope
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTaskCompanyScope('PERSONAL');
+                      setShowClientDropdown(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors ${
+                      taskCompanyScope === 'PERSONAL' ? 'bg-primary/5 text-primary font-bold' : 'hover:bg-surface-container-low'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <UserIcon className="w-4 h-4 text-primary" />
+                      <div>
+                        <div className="text-xs font-semibold">Personal (Private)</div>
+                        <div className="text-[10px] text-on-surface-variant">Private tasks visible only to you</div>
+                      </div>
+                    </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -322,7 +341,9 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
                             {c.code?.substring(0, 2) || 'CL'}
                           </div>
                           <div>
-                            <div className="text-xs font-semibold">{c.name}</div>
+                            <div className="text-xs font-semibold">
+                              {c.isInternal || c.code === 'AVENCIS' ? `${c.name} (Internal)` : c.name}
+                            </div>
                             <div className="text-[10px] text-on-surface-variant">{c.industry}</div>
                           </div>
                         </div>

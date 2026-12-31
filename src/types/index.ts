@@ -7,6 +7,19 @@ export type UserRole =
   | 'location_manager' 
   | 'employee';
 
+export type ConfigurableModuleId =
+  | 'attendance_workforce'
+  | 'payroll'
+  | 'task_management'
+  | 'mom';
+
+export interface ClientModuleConfig {
+  attendance_workforce: boolean;
+  payroll: boolean;
+  task_management: boolean;
+  mom: boolean;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -18,6 +31,8 @@ export interface User {
   employeeId?: string;
   avatarUrl?: string;
   mustChangePassword?: boolean;
+  isSystemOwner?: boolean;
+  isAvencisStaff?: boolean;
 }
 
 export interface Client {
@@ -33,6 +48,8 @@ export interface Client {
   contactPhone: string;
   createdAt: string;
   logoUrl?: string;
+  isInternal?: boolean;
+  isConsultancy?: boolean;
 }
 
 export interface ClientLegalEntity {

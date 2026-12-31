@@ -941,4 +941,89 @@ export const policyService = {
       return errorResponse(handleSupabaseError(err, 'policyService.getClientCardSummary'));
     }
   },
+
+  /**
+   * Fetches client_module_subscriptions across all authorized clients (or a specific client).
+   */
+  async getClientModuleSubscriptions(clientId?: string): Promise<ServiceResponse<Record<string, {
+    attendance_workforce: boolean;
+    payroll: boolean;
+    task_management: boolean;
+    mom: boolean;
+  }>>> {
+    if (isMockMode()) {
+      const defaults = { attendance_workforce: true, payroll: true, task_management: true, mom: true };
+      if (clientId) return successResponse({ [clientId]: defaults });
+      const out: Record<string, typeof defaults> = {};
+      store.getClients().forEach(c => { out[c.id] = { ...defaults }; });
+      return successResponse(out);
+    }
+
+    try {
+      let query = (supabase as any)
+        .from('client_module_subscriptions')
+        .select('client_id, module_id, is_enabled');
+      if (clientId) query = query.eq('client_id', clientId);
+
+      const { data, error } = await query;
+      if (error) {
+        return errorResponse(handleSupabaseError(error, 'policyService.getClientModuleSubscriptions'));
+      }
+
+      const map: Record<string, { attendance_workforce: boolean; payroll: boolean; task_management: boolean; mom: boolean }> = {};
+      for (const row of data || []) {
+        if (!map[row.client_id]) {
+          map[row.client_id] = {
+            attendance_workforce: false,
+            payroll: false,
+            task_management: false,
+            mom: false,
+          };
+        }
+        if (row.module_id === 'attendance_workforce') map[row.client_id].attendance_workforce = Boolean(row.is_enabled);
+        if (row.module_id === 'payroll') map[row.client_id].payroll = Boolean(row.is_enabled);
+        if (row.module_id === 'task_management') map[row.client_id].task_management = Boolean(row.is_enabled);
+        if (row.module_id === 'mom') map[row.client_id].mom = Boolean(row.is_enabled);
+      }
+      return successResponse(map);
+    } catch (err) {
+      return errorResponse(handleSupabaseError(err, 'policyService.getClientModuleSubscriptions'));
+    }
+  },
+
+  /**
+   * Atomically updates configurable modules for a client with dependency & audit enforcement.
+   */
+  async setClientModuleSubscriptions(
+    clientId: string,
+    modules: { attendance_workforce: boolean; payroll: boolean; task_management: boolean; mom: boolean },
+    notes?: string
+  ): Promise<ServiceResponse<{ attendance_workforce: boolean; payroll: boolean; task_management: boolean; mom: boolean }>> {
+    if (!clientId) {
+      return errorResponse(createValidationError('Client ID is required.', 'clientId'));
+    }
+    if (modules.payroll && !modules.attendance_workforce) {
+      return errorResponse(
+        createValidationError('Payroll requires Attendance & Workforce Management to be enabled.', 'payroll')
+      );
+    }
+
+    if (isMockMode()) {
+      return successResponse(modules);
+    }
+
+    try {
+      const { data, error } = await (supabase as any).rpc('set_client_module_subscriptions_atomic', {
+        p_client_id: clientId,
+        p_modules: modules,
+        p_notes: notes || null,
+      });
+      if (error) {
+        return errorResponse(handleSupabaseError(error, 'policyService.setClientModuleSubscriptions'));
+      }
+      return successResponse(data?.modules || modules);
+    } catch (err) {
+      return errorResponse(handleSupabaseError(err, 'policyService.setClientModuleSubscriptions'));
+    }
+  },
 };

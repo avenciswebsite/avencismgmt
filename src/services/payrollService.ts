@@ -300,11 +300,11 @@ export const payrollService = {
       const [corrRes, leaveRes] = await Promise.all([
         supabase
           .from('attendance_corrections')
-          .select('id, employee_id, attendance_date, status')
+          .select('id, employee_id, date, status')
           .eq('client_id', clientId)
           .eq('status', 'PENDING')
-          .gte('attendance_date', startMonth)
-          .lte('attendance_date', endMonth),
+          .gte('date', startMonth)
+          .lte('date', endMonth),
         supabase
           .from('leave_requests')
           .select('id, employee_id, start_date, status')

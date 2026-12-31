@@ -100,6 +100,8 @@ function mapClient(row: ClientRow): Client {
     employeeCount: 0,
     activeLocationsCount: 0,
     createdAt: row.created_at,
+    isInternal: Boolean((row as any).is_internal),
+    isConsultancy: Boolean((row as any).is_consultancy),
   };
 }
 

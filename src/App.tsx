@@ -2,10 +2,11 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
-import { ModuleProvider } from './context/ModuleContext';
+import { ModuleProvider, useModule } from './context/ModuleContext';
 import { TaskDataProvider } from './modules/task-management/context/TaskDataContext';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { ConfigurableModuleId } from './types';
 
 // Auth
 import { LoginView } from './app/auth/LoginView';
@@ -40,6 +41,11 @@ import { ClientPolicySettings } from './app/workspace/ClientPolicySettings';
 import { EmployeePortal } from './app/portal/EmployeePortal';
 import { MobilePunchCard } from './app/portal/MobilePunchCard';
 
+// Module 03 — Minutes of Meeting (Lazy Loaded)
+const MomPage = lazy(() =>
+  import('./app/mom/MomPage').then(m => ({ default: m.MomPage }))
+);
+
 // Module 02 — Task & Performance Management (Lazy Loaded)
 const TaskOverviewPage = lazy(() =>
   import('./modules/task-management/pages/TaskOverviewPage').then(m => ({ default: m.TaskOverviewPage }))
@@ -69,13 +75,46 @@ const RecurringTodosPage = lazy(() =>
   import('./modules/task-management/pages/RecurringTodosPage').then(m => ({ default: m.RecurringTodosPage }))
 );
 
+// Route-level Module Availability & Role Guard
+const ModuleGuard: React.FC<{
+  moduleId: ConfigurableModuleId;
+  allowSuperAdminBypass?: boolean;
+  children: React.ReactNode;
+}> = ({ moduleId, allowSuperAdminBypass = false, children }) => {
+  const { user } = useAuth();
+  const { isConfigurableModuleEnabled } = useModule();
+  if (!user) return <Navigate to="/login" replace />;
+  const isSuperAdmin = user.role === 'super_admin' || Boolean(user.isAvencisStaff);
+  if (isSuperAdmin && allowSuperAdminBypass) return <>{children}</>;
+  const targetClientId = user.clientId;
+  if (!isSuperAdmin && targetClientId && !isConfigurableModuleEnabled(targetClientId, moduleId)) {
+    return (
+      <div className="max-w-lg mx-auto mt-12 p-8 bg-surface-container-lowest rounded-xl border border-outline-variant/40 text-center space-y-2">
+        <h2 className="font-serif text-xl text-primary font-normal">Module Not Enabled</h2>
+        <p className="text-xs text-on-surface-variant">
+          This module is currently disabled for your organization. Please contact your Avencis administrator.
+        </p>
+      </div>
+    );
+  }
+  return <>{children}</>;
+};
+
 // Root Router Redirector
 const RootRedirect: React.FC = () => {
   const { user } = useAuth();
+  const { isConfigurableModuleEnabled } = useModule();
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role === 'super_admin') return <Navigate to="/admin/dashboard" replace />;
+  if (user.role === 'super_admin' || user.isAvencisStaff) return <Navigate to="/admin/dashboard" replace />;
   if (['client_admin', 'hr_admin', 'payroll_admin', 'client_manager', 'location_manager'].includes(user.role)) {
+    if (user.clientId && !isConfigurableModuleEnabled(user.clientId, 'attendance_workforce')) {
+      if (isConfigurableModuleEnabled(user.clientId, 'mom')) return <Navigate to="/mom" replace />;
+      if (isConfigurableModuleEnabled(user.clientId, 'task_management')) return <Navigate to="/tasks/overview" replace />;
+    }
     return <Navigate to="/workspace/overview" replace />;
+  }
+  if (user.clientId && !isConfigurableModuleEnabled(user.clientId, 'attendance_workforce')) {
+    if (isConfigurableModuleEnabled(user.clientId, 'task_management')) return <Navigate to="/tasks/my-tasks" replace />;
   }
   return <Navigate to="/portal" replace />;
 };
@@ -130,79 +169,82 @@ export const App: React.FC = () => {
                 <Route path="/workspace/:clientId/overview" element={<ClientOverview />} />
                 <Route path="/workspace/:clientId/organization" element={<OrganizationProfileView />} />
                 <Route path="/workspace/:clientId/locations" element={<WorkLocationsView />} />
-                <Route path="/workspace/:clientId/employees" element={<EmployeeDirectory />} />
-                <Route path="/workspace/:clientId/employees/new" element={<AddEmployeeWizard />} />
-                <Route path="/workspace/:clientId/employees/:employeeId" element={<EmployeeProfileView />} />
-                <Route path="/workspace/:clientId/attendance" element={<AttendanceCommandCenter />} />
-                <Route path="/workspace/:clientId/attendance/regularisations" element={<AttendanceRegularisations />} />
+                <Route path="/workspace/:clientId/employees" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeDirectory /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/employees/new" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AddEmployeeWizard /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/employees/:employeeId" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeProfileView /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/attendance" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceCommandCenter /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/attendance/regularisations" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceRegularisations /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/settings" element={<ClientPolicySettings />} />
                 <Route path="/workspace/:clientId/policies" element={<ClientPolicySettings />} />
-                <Route path="/workspace/:clientId/payroll" element={<PayrollDashboard />} />
-                <Route path="/workspace/:clientId/payroll/wizard" element={<PayrollGuidedWizard />} />
-                <Route path="/workspace/:clientId/payroll/payslips" element={<PayslipManagement />} />
-                <Route path="/workspace/:clientId/leaves" element={<LeaveManagement />} />
-                <Route path="/workspace/:clientId/leave" element={<LeaveManagement />} />
+                <Route path="/workspace/:clientId/payroll" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayrollDashboard /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/payroll/wizard" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayrollGuidedWizard /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/payroll/payslips" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayslipManagement /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/leaves" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/leave" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/reports" element={<ReportsAnalyticsView />} />
-                <Route path="/workspace/employees" element={<EmployeeDirectory />} />
-                <Route path="/workspace/employees/add" element={<AddEmployeeWizard />} />
-                <Route path="/workspace/employees/:employeeId" element={<EmployeeProfileView />} />
-                <Route path="/workspace/attendance" element={<AttendanceCommandCenter />} />
-                <Route path="/workspace/regularisations" element={<AttendanceRegularisations />} />
-                <Route path="/workspace/leaves" element={<LeaveManagement />} />
-                <Route path="/workspace/leave" element={<LeaveManagement />} />
-                <Route path="/workspace/payroll" element={<PayrollDashboard />} />
-                <Route path="/workspace/payroll/run" element={<PayrollGuidedWizard />} />
-                <Route path="/workspace/payslips" element={<PayslipManagement />} />
-                <Route path="/workspace/payroll/payslips" element={<PayslipManagement />} />
-                <Route path="/workspace/payslips/view/:employeeId" element={<OfficialPayslipView />} />
+                <Route path="/workspace/employees" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeDirectory /></ModuleGuard>} />
+                <Route path="/workspace/employees/add" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AddEmployeeWizard /></ModuleGuard>} />
+                <Route path="/workspace/employees/:employeeId" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeProfileView /></ModuleGuard>} />
+                <Route path="/workspace/attendance" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceCommandCenter /></ModuleGuard>} />
+                <Route path="/workspace/regularisations" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceRegularisations /></ModuleGuard>} />
+                <Route path="/workspace/leaves" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
+                <Route path="/workspace/leave" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
+                <Route path="/workspace/payroll" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayrollDashboard /></ModuleGuard>} />
+                <Route path="/workspace/payroll/run" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayrollGuidedWizard /></ModuleGuard>} />
+                <Route path="/workspace/payslips" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayslipManagement /></ModuleGuard>} />
+                <Route path="/workspace/payroll/payslips" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayslipManagement /></ModuleGuard>} />
+                <Route path="/workspace/payslips/view/:employeeId" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><OfficialPayslipView /></ModuleGuard>} />
                 <Route path="/workspace/policies" element={<ClientPolicySettings />} />
                 <Route path="/workspace/reports" element={<ReportsAnalyticsView />} />
 
-                {/* Employee Portal Routes - All share persistent header & tabs */}
-                <Route path="/portal" element={<EmployeePortal defaultTab="punch" />} />
-                <Route path="/portal/employee" element={<EmployeePortal defaultTab="punch" />} />
-                <Route path="/portal/punch" element={<EmployeePortal defaultTab="punch" />} />
-                <Route path="/portal/check-in" element={<EmployeePortal defaultTab="punch" />} />
-                <Route path="/portal/leave" element={<EmployeePortal defaultTab="leaves" />} />
-                <Route path="/portal/leaves" element={<EmployeePortal defaultTab="leaves" />} />
-                <Route path="/portal/regularisations" element={<EmployeePortal defaultTab="regularisations" />} />
-                <Route path="/portal/payslips" element={<EmployeePortal defaultTab="payslips" />} />
-                <Route path="/portal/policies" element={<EmployeePortal defaultTab="policies" />} />
+                {/* Employee Portal Routes */}
+                <Route path="/portal" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="punch" /></ModuleGuard>} />
+                <Route path="/portal/employee" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="punch" /></ModuleGuard>} />
+                <Route path="/portal/punch" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="punch" /></ModuleGuard>} />
+                <Route path="/portal/check-in" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="punch" /></ModuleGuard>} />
+                <Route path="/portal/leave" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="leaves" /></ModuleGuard>} />
+                <Route path="/portal/leaves" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="leaves" /></ModuleGuard>} />
+                <Route path="/portal/regularisations" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="regularisations" /></ModuleGuard>} />
+                <Route path="/portal/payslips" element={<ModuleGuard moduleId="payroll"><EmployeePortal defaultTab="payslips" /></ModuleGuard>} />
+                <Route path="/portal/policies" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="policies" /></ModuleGuard>} />
+
+                {/* Module 03 — Minutes of Meeting (MOM) */}
+                <Route path="/mom" element={<ModuleGuard moduleId="mom" allowSuperAdminBypass><MomPage /></ModuleGuard>} />
 
                 {/* Module 02 — Task, Project, Objective & Performance Management Routes */}
                 <Route path="/tasks" element={<Navigate to="/tasks/overview" replace />} />
-                <Route path="/tasks/overview" element={<TaskOverviewPage />} />
-                <Route path="/tasks/inbox" element={<TaskCollectionPage collection="inbox" />} />
-                <Route path="/tasks/today" element={<TaskCollectionPage collection="today" />} />
-                <Route path="/tasks/upcoming" element={<TaskCollectionPage collection="upcoming" />} />
-                <Route path="/tasks/overdue" element={<TaskCollectionPage collection="overdue" />} />
-                <Route path="/tasks/my-tasks" element={<TaskCollectionPage collection="my_tasks" />} />
-                <Route path="/tasks/assigned-to-me" element={<TaskCollectionPage collection="assigned_to_me" />} />
-                <Route path="/tasks/assigned-by-me" element={<TaskCollectionPage collection="assigned_by_me" />} />
-                <Route path="/tasks/all" element={<TaskCollectionPage collection="all" />} />
-                <Route path="/tasks/unassigned" element={<TaskCollectionPage collection="unassigned" />} />
-                <Route path="/tasks/high-priority" element={<TaskCollectionPage collection="high_priority" />} />
-                <Route path="/tasks/waiting" element={<TaskCollectionPage collection="waiting" />} />
-                <Route path="/tasks/blocked" element={<TaskCollectionPage collection="blocked" />} />
-                <Route path="/tasks/in-review" element={<TaskCollectionPage collection="in_review" />} />
-                <Route path="/tasks/completed" element={<TaskCollectionPage collection="completed" />} />
-                <Route path="/tasks/recurring" element={<RecurringTodosPage />} />
-                <Route path="/tasks/archived" element={<TaskCollectionPage collection="archived" />} />
-                <Route path="/tasks/projects" element={<ProjectsDirectoryPage />} />
-                <Route path="/tasks/projects/:projectId" element={<ProjectsDirectoryPage />} />
-                <Route path="/tasks/objectives" element={<ObjectivesKpisPage initialTab="objectives" />} />
-                <Route path="/tasks/kpis" element={<ObjectivesKpisPage initialTab="kpis" />} />
-                <Route path="/tasks/approvals" element={<ApprovalsEscalationsPage initialTab="approvals" />} />
-                <Route path="/tasks/escalations" element={<ApprovalsEscalationsPage initialTab="escalations" />} />
-                <Route path="/tasks/workload" element={<PerformanceWorkloadPage initialTab="workload" />} />
-                <Route path="/tasks/performance" element={<PerformanceWorkloadPage initialTab="performance" />} />
-                <Route path="/tasks/reports" element={<PerformanceWorkloadPage initialTab="reports" />} />
-                <Route path="/tasks/activity" element={<PerformanceWorkloadPage initialTab="activity" />} />
-                <Route path="/tasks/filters" element={<FiltersLabelsTemplatesPage initialTab="filters" />} />
-                <Route path="/tasks/labels" element={<FiltersLabelsTemplatesPage initialTab="labels" />} />
-                <Route path="/tasks/templates" element={<FiltersLabelsTemplatesPage initialTab="templates" />} />
-                <Route path="/tasks/import" element={<FiltersLabelsTemplatesPage initialTab="import" />} />
-                <Route path="/tasks/settings" element={<TaskSettingsPage />} />
+                <Route path="/tasks/overview" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskOverviewPage /></ModuleGuard>} />
+                <Route path="/tasks/inbox" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="inbox" /></ModuleGuard>} />
+                <Route path="/tasks/today" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="today" /></ModuleGuard>} />
+                <Route path="/tasks/upcoming" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="upcoming" /></ModuleGuard>} />
+                <Route path="/tasks/overdue" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="overdue" /></ModuleGuard>} />
+                <Route path="/tasks/my-tasks" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="my_tasks" /></ModuleGuard>} />
+                <Route path="/tasks/assigned-to-me" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="assigned_to_me" /></ModuleGuard>} />
+                <Route path="/tasks/assigned-by-me" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="assigned_by_me" /></ModuleGuard>} />
+                <Route path="/tasks/all" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="all" /></ModuleGuard>} />
+                <Route path="/tasks/unassigned" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="unassigned" /></ModuleGuard>} />
+                <Route path="/tasks/high-priority" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="high_priority" /></ModuleGuard>} />
+                <Route path="/tasks/waiting" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="waiting" /></ModuleGuard>} />
+                <Route path="/tasks/blocked" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="blocked" /></ModuleGuard>} />
+                <Route path="/tasks/in-review" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="in_review" /></ModuleGuard>} />
+                <Route path="/tasks/completed" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="completed" /></ModuleGuard>} />
+                <Route path="/tasks/recurring" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><RecurringTodosPage /></ModuleGuard>} />
+                <Route path="/tasks/archived" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskCollectionPage collection="archived" /></ModuleGuard>} />
+                <Route path="/tasks/projects" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><ProjectsDirectoryPage /></ModuleGuard>} />
+                <Route path="/tasks/projects/:projectId" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><ProjectsDirectoryPage /></ModuleGuard>} />
+                <Route path="/tasks/objectives" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><ObjectivesKpisPage initialTab="objectives" /></ModuleGuard>} />
+                <Route path="/tasks/kpis" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><ObjectivesKpisPage initialTab="kpis" /></ModuleGuard>} />
+                <Route path="/tasks/approvals" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><ApprovalsEscalationsPage initialTab="approvals" /></ModuleGuard>} />
+                <Route path="/tasks/escalations" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><ApprovalsEscalationsPage initialTab="escalations" /></ModuleGuard>} />
+                <Route path="/tasks/workload" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><PerformanceWorkloadPage initialTab="workload" /></ModuleGuard>} />
+                <Route path="/tasks/performance" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><PerformanceWorkloadPage initialTab="performance" /></ModuleGuard>} />
+                <Route path="/tasks/reports" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><PerformanceWorkloadPage initialTab="reports" /></ModuleGuard>} />
+                <Route path="/tasks/activity" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><PerformanceWorkloadPage initialTab="activity" /></ModuleGuard>} />
+                <Route path="/tasks/filters" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><FiltersLabelsTemplatesPage initialTab="filters" /></ModuleGuard>} />
+                <Route path="/tasks/labels" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><FiltersLabelsTemplatesPage initialTab="labels" /></ModuleGuard>} />
+                <Route path="/tasks/templates" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><FiltersLabelsTemplatesPage initialTab="templates" /></ModuleGuard>} />
+                <Route path="/tasks/import" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><FiltersLabelsTemplatesPage initialTab="import" /></ModuleGuard>} />
+                <Route path="/tasks/settings" element={<ModuleGuard moduleId="task_management" allowSuperAdminBypass><TaskSettingsPage /></ModuleGuard>} />
               </Route>
 
               {/* Fallback */}

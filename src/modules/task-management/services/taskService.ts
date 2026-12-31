@@ -20,6 +20,7 @@ import {
 import {
   AssignmentScope,
   TaskChecklistItem,
+  TaskContextType,
   TaskDependency,
   TaskExtensionRequest,
   TaskFilterParams,
@@ -36,11 +37,13 @@ import { store as coreStore } from '../../../data/store';
 export interface CreateTaskPayload {
   clientId: string;
   clientCode?: string;
+  contextType?: TaskContextType;
   title: string;
   description?: string;
   taskType?: TaskType;
   assignmentScope?: AssignmentScope;
   primaryAssigneeId?: string | null;
+  assigneeUserId?: string | null;
   departmentId?: string | null;
   projectId?: string | null;
   sectionId?: string | null;
@@ -68,9 +71,11 @@ export interface CreateTaskPayload {
 export interface UpdateTaskPayload {
   title?: string;
   description?: string;
+  contextType?: TaskContextType;
   taskType?: TaskType;
   assignmentScope?: AssignmentScope;
   primaryAssigneeId?: string | null;
+  assigneeUserId?: string | null;
   departmentId?: string | null;
   projectId?: string | null;
   sectionId?: string | null;
@@ -105,12 +110,14 @@ function mapTaskRow(row: any): TaskRecord {
     id: row.id,
     clientId: row.client_id,
     clientName: row.clients?.name || row.clientName,
+    contextType: (row.context_type || (row.visibility === 'private_personal' ? 'personal' : 'client')) as TaskContextType,
     taskRef: row.task_ref,
     title: row.title,
     description: row.description || '',
     taskType: row.task_type,
     assignmentScope: row.assignment_scope,
     primaryAssigneeId: row.primary_assignee_id,
+    assigneeUserId: row.assignee_user_id || null,
     primaryAssigneeName: row.primaryAssigneeName,
     creatorUserId: row.creator_user_id,
     creatorName: row.creatorName,
@@ -198,9 +205,11 @@ export const taskService = {
         if (t.isDeleted) return false;
         if (!filter.includeArchived && t.isArchived) return false;
         if (!filter.includeCompleted && (t.statusKey === 'completed' || t.statusKey === 'cancelled')) return false;
-        if (scopedClientId && scopedClientId !== 'ALL' && t.clientId !== scopedClientId) return false;
+        if (scopedClientId && scopedClientId !== 'ALL' && scopedClientId !== 'PERSONAL' && t.clientId !== scopedClientId) return false;
+        if (filter.contextType && t.contextType !== filter.contextType) return false;
         if (filter.departmentId && t.departmentId !== filter.departmentId) return false;
         if (filter.primaryAssigneeId && t.primaryAssigneeId !== filter.primaryAssigneeId) return false;
+        if (filter.assigneeUserId && t.assigneeUserId !== filter.assigneeUserId) return false;
         if (filter.creatorUserId && t.creatorUserId !== filter.creatorUserId) return false;
         if (filter.projectId && t.projectId !== filter.projectId) return false;
         if (filter.objectiveId && t.objectiveId !== filter.objectiveId) return false;
@@ -251,8 +260,11 @@ export const taskService = {
         .order('created_at', { ascending: false })
         .limit(500);
 
-      if (scopedClientId && scopedClientId !== 'ALL') {
+      if (scopedClientId && scopedClientId !== 'ALL' && scopedClientId !== 'PERSONAL') {
         query = query.eq('client_id', scopedClientId);
+      }
+      if (filter.contextType) {
+        query = query.eq('context_type', filter.contextType);
       }
       if (!filter.includeArchived) {
         query = query.eq('is_archived', false);
@@ -295,12 +307,17 @@ export const taskService = {
     }
 
     const now = new Date().toISOString();
-    const scope: AssignmentScope = payload.assignmentScope || (payload.primaryAssigneeId ? 'individual' : 'personal');
+    const resolvedContext: TaskContextType =
+      payload.contextType || (payload.assignmentScope === 'personal' || payload.visibility === 'private_personal' ? 'personal' : 'client');
+    const scope: AssignmentScope =
+      resolvedContext === 'personal' ? 'personal' : payload.assignmentScope || (payload.primaryAssigneeId || payload.assigneeUserId ? 'individual' : 'personal');
 
-    // Cross-tenant assignee validation in mock mode
+    // Cross-tenant assignee validation in mock mode (allow Avencis internal employees across any client)
     if (isMockMode() && payload.primaryAssigneeId) {
       const emp = coreStore.getEmployees().find(e => e.id === payload.primaryAssigneeId);
-      if (emp && emp.clientId !== payload.clientId) {
+      const empClient = emp ? coreStore.getClient(emp.clientId) : undefined;
+      const isAvencisEmp = Boolean((empClient as any)?.isInternal || empClient?.code === 'AVENCIS');
+      if (emp && !isAvencisEmp && emp.clientId !== payload.clientId) {
         return errorResponse(
           createPermissionError('Cross-tenant assignment rejected: employee does not belong to the destination company.')
         );
@@ -327,12 +344,14 @@ export const taskService = {
       const record: TaskRecord = {
         id,
         clientId: payload.clientId,
+        contextType: resolvedContext,
         taskRef: taskStore.nextTaskRef(payload.clientId, payload.clientCode || 'TSK'),
         title: payload.title.trim(),
         description: payload.description?.trim() || '',
         taskType: payload.taskType || (scope === 'personal' ? 'personal' : 'operational'),
         assignmentScope: scope,
         primaryAssigneeId: payload.primaryAssigneeId || null,
+        assigneeUserId: payload.assigneeUserId || null,
         creatorUserId: payload.creatorUserId,
         creatorName: payload.creatorName || 'User',
         creatorEmployeeId: payload.creatorEmployeeId || null,
@@ -397,12 +416,14 @@ export const taskService = {
     try {
       const insertRow: Record<string, any> = {
         client_id: payload.clientId,
+        context_type: resolvedContext,
         task_ref: '', // Trigger generates unique per-client ref
         title: payload.title.trim(),
         description: payload.description?.trim() || null,
         task_type: payload.taskType || (scope === 'personal' ? 'personal' : 'operational'),
         assignment_scope: scope,
         primary_assignee_id: payload.primaryAssigneeId || null,
+        assignee_user_id: payload.assigneeUserId || null,
         creator_user_id: payload.creatorUserId,
         creator_employee_id: payload.creatorEmployeeId || null,
         department_id: payload.departmentId || null,

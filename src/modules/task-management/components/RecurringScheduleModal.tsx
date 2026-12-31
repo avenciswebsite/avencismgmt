@@ -40,12 +40,17 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
 }) => {
   const { currentUser } = useAuth();
   const { availableClients } = useWorkspace();
-  const { taskCompanyScope, isAllCompaniesMode } = useModule();
-  const { employees, departments, projects, createRecurringSchedule, manageScheduleAction } = useTaskData();
+  const { taskCompanyScope, isAllCompaniesMode, isConfigurableModuleEnabled } = useModule();
+  const { employees, avencisUsers, departments, projects, createRecurringSchedule, manageScheduleAction } = useTaskData();
 
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
   const isManagerOrAdmin = ['super_admin', 'client_admin', 'hr_admin', 'client_manager', 'location_manager'].includes(
     currentUser?.role || ''
+  );
+
+  const avencisClient = useMemo(
+    () => availableClients.find(c => c.isInternal || c.code === 'AVENCIS') || availableClients[0],
+    [availableClients]
   );
 
   const [clientId, setClientId] = useState('');
@@ -53,6 +58,7 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
   const [description, setDescription] = useState('');
   const [assignmentScope, setAssignmentScope] = useState<AssignmentScope>('individual');
   const [primaryAssigneeId, setPrimaryAssigneeId] = useState('');
+  const [assigneeChoice, setAssigneeChoice] = useState<string>('SELF'); // 'SELF' | 'user:<id>' | 'emp:<id>'
   const [departmentId, setDepartmentId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('p3');
@@ -129,16 +135,19 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
     }
 
     const defClient =
-      !isAllCompaniesMode && taskCompanyScope !== 'ALL'
+      taskCompanyScope === 'PERSONAL'
+        ? (currentUser?.clientId || avencisClient?.id || '')
+        : !isAllCompaniesMode && taskCompanyScope !== 'ALL'
         ? taskCompanyScope
         : !isSuperAdmin
         ? currentUser?.clientId || ''
-        : '';
+        : (avencisClient?.id || '');
     setClientId(defClient);
     setTitle('');
     setDescription('');
-    setAssignmentScope(isManagerOrAdmin ? 'individual' : 'personal');
-    setPrimaryAssigneeId(!isManagerOrAdmin && currentUser?.employeeId ? currentUser.employeeId : '');
+    setAssignmentScope(taskCompanyScope === 'PERSONAL' ? 'personal' : isManagerOrAdmin ? 'individual' : 'personal');
+    setPrimaryAssigneeId(currentUser?.employeeId || '');
+    setAssigneeChoice('SELF');
     setDepartmentId('');
     setProjectId('');
     setPriority('p3');
@@ -263,12 +272,39 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
       setErrorMsg('Responsibility title is required.');
       return;
     }
-    if (assignmentScope === 'individual' && !primaryAssigneeId) {
-      setErrorMsg('Please select the assigned employee (or change assignment type to Department / Company).');
-      return;
+    const isTargetClientInternal = Boolean(avencisClient && clientId === avencisClient.id);
+    const isClientTasksEnabled = clientId ? isConfigurableModuleEnabled(clientId, 'task_management') : false;
+
+    const resolvedContextType =
+      assignmentScope === 'personal' ? 'personal' : isTargetClientInternal ? 'avencis' : 'client';
+    let resolvedEmpId: string | null = primaryAssigneeId || null;
+    let resolvedUserId: string | null = currentUser?.id || null;
+
+    if (assignmentScope === 'personal') {
+      resolvedEmpId = currentUser?.employeeId || null;
+      resolvedUserId = currentUser?.id || null;
+    } else if (assignmentScope === 'individual') {
+      if (assigneeChoice === 'SELF') {
+        resolvedEmpId = currentUser?.employeeId || null;
+        resolvedUserId = currentUser?.id || null;
+      } else if (assigneeChoice.startsWith('user:')) {
+        const uid = assigneeChoice.slice(5);
+        const u = avencisUsers.find(x => x.id === uid);
+        resolvedUserId = uid;
+        resolvedEmpId = u?.employeeId || null;
+      } else if (assigneeChoice.startsWith('emp:')) {
+        resolvedEmpId = assigneeChoice.slice(4);
+        resolvedUserId = null;
+      }
+      if (!resolvedEmpId && !resolvedUserId) {
+        setErrorMsg('Please select an assignee or change assignment target.');
+        return;
+      }
+    } else {
+      resolvedEmpId = null;
+      resolvedUserId = null;
     }
 
-    setIsSaving(true);
     const activeWeekdays =
       (frequencyCategory === 'daily' && dailyMode === 'selected_weekdays') ||
       (frequencyCategory === 'weekly' && weeklyMode === 'fixed')
@@ -276,11 +312,13 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
         : undefined;
 
     if (editingRule) {
+      setIsSaving(true);
       const res = await manageScheduleAction(editingRule.id, 'edit_schedule', {
         title: title.trim(),
         description,
         assignment_scope: assignmentScope,
-        primary_assignee_id: assignmentScope === 'individual' ? primaryAssigneeId : assignmentScope === 'personal' ? (currentUser?.employeeId || null) : null,
+        primary_assignee_id: resolvedEmpId,
+        assignee_user_id: resolvedUserId,
         department_id: departmentId || null,
         project_id: projectId || null,
         priority,
@@ -312,21 +350,29 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
       return;
     }
 
+    setIsSaving(true);
+    const assignedClientEmp = assigneeChoice.startsWith('emp:') && !isTargetClientInternal && isClientTasksEnabled;
+    const effVisibility =
+      resolvedContextType === 'personal'
+        ? 'private_personal'
+        : resolvedContextType === 'avencis'
+        ? 'avencis_internal'
+        : assignedClientEmp || !isSuperAdmin || assignmentScope === 'company' || assignmentScope === 'department'
+        ? (assignmentScope === 'department' ? 'department' : 'client_visible')
+        : 'avencis_internal';
+
     const res = await createRecurringSchedule({
       clientId,
+      contextType: resolvedContextType,
+      assigneeUserId: resolvedUserId,
       title: title.trim(),
       description,
       assignmentScope,
-      primaryAssigneeId:
-        assignmentScope === 'individual'
-          ? primaryAssigneeId
-          : assignmentScope === 'personal'
-          ? currentUser?.employeeId || null
-          : null,
+      primaryAssigneeId: resolvedEmpId,
       departmentId: departmentId || null,
       projectId: projectId || null,
       priority,
-      visibility: assignmentScope === 'personal' ? 'private_personal' : assignmentScope === 'department' ? 'department' : 'company',
+      visibility: effVisibility,
       requiresApproval,
       frequency: resolvedFrequency,
       intervalValue: Math.max(1, intervalValue),
@@ -481,16 +527,31 @@ export const RecurringScheduleModal: React.FC<RecurringScheduleModalProps> = ({
               <div>
                 <label className="block text-xs font-semibold text-on-surface mb-1">Assigned Employee / Manager *</label>
                 <select
-                  value={primaryAssigneeId}
-                  onChange={e => setPrimaryAssigneeId(e.target.value)}
+                  value={assigneeChoice}
+                  onChange={e => setAssigneeChoice(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-outline-variant/60 text-xs bg-white"
                 >
-                  <option value="">Choose person...</option>
-                  {tenantEmployees.map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.first_name} {emp.last_name} ({emp.designation})
-                    </option>
-                  ))}
+                  <option value="SELF">Myself ({currentUser?.fullName || 'Me'})</option>
+                  {isSuperAdmin && avencisUsers.filter(u => u.id !== currentUser?.id).length > 0 && (
+                    <optgroup label="Avencis Team (Cross-Client Eligible)">
+                      {avencisUsers
+                        .filter(u => u.id !== currentUser?.id)
+                        .map(u => (
+                          <option key={u.id} value={`user:${u.id}`}>
+                            {u.fullName}
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
+                  {clientId && isConfigurableModuleEnabled(clientId, 'task_management') && tenantEmployees.length > 0 && (
+                    <optgroup label="Client Employees">
+                      {tenantEmployees.map(emp => (
+                        <option key={emp.id} value={`emp:${emp.id}`}>
+                          {emp.first_name} {emp.last_name} ({emp.designation})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
             )}

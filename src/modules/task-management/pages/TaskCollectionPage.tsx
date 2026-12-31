@@ -13,6 +13,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
+import { useWorkspace } from '../../../context/WorkspaceContext';
 import { useModule } from '../../../context/ModuleContext';
 import { useTaskData } from '../context/TaskDataContext';
 import { TaskLayout, TaskPriority, TaskStatusKey } from '../types';
@@ -64,6 +65,7 @@ const COLLECTION_TITLES: Record<SmartCollectionType, { title: string; subtitle: 
 
 export const TaskCollectionPage: React.FC<{ collection: SmartCollectionType }> = ({ collection }) => {
   const { currentUser } = useAuth();
+  const { availableClients } = useWorkspace();
   const { openQuickAdd, setCommandPaletteOpen, setShortcutsModalOpen, resolvedCompanyName } = useModule();
   const {
     tasks,
@@ -84,6 +86,8 @@ export const TaskCollectionPage: React.FC<{ collection: SmartCollectionType }> =
   } = useTaskData();
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [contextFilter, setContextFilter] = useState<string>('ALL');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | TaskPriority>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TaskStatusKey>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -125,11 +129,15 @@ export const TaskCollectionPage: React.FC<{ collection: SmartCollectionType }> =
         case 'overdue':
           return isTaskOverdue(t);
         case 'assigned_to_me':
-          return Boolean(currentUser?.employeeId && t.primaryAssigneeId === currentUser.employeeId);
+          return (
+            t.assigneeUserId === currentUser?.id ||
+            Boolean(currentUser?.employeeId && t.primaryAssigneeId === currentUser.employeeId)
+          );
         case 'assigned_by_me':
           return t.creatorUserId === currentUser?.id;
         case 'my_tasks':
           return (
+            t.assigneeUserId === currentUser?.id ||
             t.creatorUserId === currentUser?.id ||
             (Boolean(currentUser?.employeeId) && t.primaryAssigneeId === currentUser?.employeeId) ||
             Boolean(t.collaborators?.some(c => c.userId === currentUser?.id))
@@ -180,6 +188,10 @@ export const TaskCollectionPage: React.FC<{ collection: SmartCollectionType }> =
 
   const filteredTasks = useMemo(() => {
     return collectionTasks.filter(t => {
+      if (contextFilter === 'PERSONAL' && t.contextType !== 'personal') return false;
+      if (contextFilter !== 'ALL' && contextFilter !== 'PERSONAL' && (t.contextType === 'personal' || t.clientId !== contextFilter)) {
+        return false;
+      }
       if (priorityFilter !== 'ALL' && t.priority !== priorityFilter) return false;
       if (statusFilter !== 'ALL' && t.statusKey !== statusFilter) return false;
       if (deptFilter !== 'ALL' && t.departmentId !== deptFilter) return false;
@@ -213,6 +225,7 @@ export const TaskCollectionPage: React.FC<{ collection: SmartCollectionType }> =
     });
   }, [
     collectionTasks,
+    contextFilter,
     priorityFilter,
     statusFilter,
     deptFilter,
@@ -341,137 +354,170 @@ export const TaskCollectionPage: React.FC<{ collection: SmartCollectionType }> =
         </div>
       </div>
 
-      {/* Filter & Grouping Bar */}
-      <div className="flex flex-wrap items-center gap-2.5 bg-surface-container-lowest p-3 rounded-xl border border-surface-container-high">
-        <div className="relative flex-1 min-w-[180px]">
-          <Search className="w-3.5 h-3.5 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder="Filter by ref, title, or description..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-surface-container-low border border-transparent focus:border-primary/30 focus:bg-white text-xs focus:outline-none"
-          />
+      {/* Progressive Disclosure Filter & Grouping Bar */}
+      <div className="bg-surface-container-lowest p-3 rounded-xl border border-surface-container-high space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="w-3.5 h-3.5 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+              placeholder="Search tasks by title or ref..."
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-surface-container-low border border-transparent focus:border-primary/30 focus:bg-white text-xs focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={contextFilter}
+            onChange={e => setContextFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold text-primary"
+          >
+            <option value="ALL">All Contexts</option>
+            <option value="PERSONAL">Personal</option>
+            {availableClients.map(c => (
+              <option key={c.id} value={c.id}>
+                {c.isInternal || c.code === 'AVENCIS' ? `${c.name} (Internal)` : c.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters(v => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+              showMoreFilters || priorityFilter !== 'ALL' || statusFilter !== 'ALL' || deptFilter !== 'ALL' || recurrenceFilter !== 'ALL'
+                ? 'bg-primary/10 text-primary border-primary/30'
+                : 'bg-white text-on-surface-variant border-surface-container-high'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>More Filters</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowCompleted(v => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+              showCompleted
+                ? 'bg-primary text-white border-primary'
+                : 'bg-white text-on-surface-variant border-surface-container-high'
+            }`}
+          >
+            {showCompleted ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            <span>Completed</span>
+          </button>
         </div>
 
-        <select
-          value={priorityFilter}
-          onChange={e => setPriorityFilter(e.target.value as any)}
-          className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-        >
-          <option value="ALL">All Priorities</option>
-          <option value="p1">P1 — Urgent</option>
-          <option value="p2">P2 — High</option>
-          <option value="p3">P3 — Medium</option>
-          <option value="p4">P4 — Normal</option>
-        </select>
+        {showMoreFilters && (
+          <div className="pt-2.5 border-t border-surface-container-high flex flex-wrap items-center gap-2">
+            <select
+              value={priorityFilter}
+              onChange={e => setPriorityFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+            >
+              <option value="ALL">All Priorities</option>
+              <option value="p1">P1 — Urgent</option>
+              <option value="p2">P2 — High</option>
+              <option value="p3">P3 — Medium</option>
+              <option value="p4">P4 — Normal</option>
+            </select>
 
-        <select
-          value={statusFilter}
-          onChange={e => setStatusFilter(e.target.value as any)}
-          className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-        >
-          <option value="ALL">All Statuses</option>
-          <option value="inbox">Inbox</option>
-          <option value="todo">To Do</option>
-          <option value="in_progress">In Progress</option>
-          <option value="waiting">Waiting</option>
-          <option value="blocked">Blocked</option>
-          <option value="in_review">In Review</option>
-          <option value="completed">Completed</option>
-        </select>
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="inbox">Inbox</option>
+              <option value="todo">To Do</option>
+              <option value="in_progress">In Progress</option>
+              <option value="waiting">Waiting</option>
+              <option value="blocked">Blocked</option>
+              <option value="in_review">In Review</option>
+              <option value="completed">Completed</option>
+            </select>
 
-        {departments.length > 0 && (
-          <select
-            value={deptFilter}
-            onChange={e => setDeptFilter(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-          >
-            <option value="ALL">All Departments</option>
-            {departments.map(d => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
+            {departments.length > 0 && (
+              <select
+                value={deptFilter}
+                onChange={e => setDeptFilter(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+              >
+                <option value="ALL">All Departments</option>
+                {departments.map(d => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {labels.length > 0 && (
+              <select
+                value={labelFilter}
+                onChange={e => setLabelFilter(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+              >
+                <option value="ALL">All Labels</option>
+                {labels.map(l => (
+                  <option key={l.id} value={l.id}>
+                    @{l.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {(activeLayout === 'list' || activeLayout === 'board') && (
+              <select
+                value={groupBy}
+                onChange={e => setGroupBy(e.target.value as KanbanGroupMode)}
+                className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+              >
+                <option value="status">Group: Status</option>
+                <option value="priority">Group: Priority</option>
+                <option value="assignee">Group: Assignee</option>
+                <option value="department">Group: Department</option>
+                <option value="company">Group: Company</option>
+              </select>
+            )}
+
+            <select
+              value={recurrenceFilter}
+              onChange={e => setRecurrenceFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+            >
+              <option value="ALL">All Frequencies</option>
+              <option value="one_time">One-time Tasks</option>
+              <option value="recurring">All Recurring</option>
+              <option value="daily">Daily Routines</option>
+              <option value="weekly">Weekly Routines</option>
+              <option value="monthly">Monthly Routines</option>
+            </select>
+
+            <select
+              value={scheduleStatusFilter}
+              onChange={e => setScheduleStatusFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+            >
+              <option value="ALL">All Schedules</option>
+              <option value="active">Active Schedules</option>
+              <option value="paused">Paused Schedules</option>
+            </select>
+
+            <select
+              value={occurrenceStatusFilter}
+              onChange={e => setOccurrenceStatusFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
+            >
+              <option value="ALL">All Occurrences</option>
+              <option value="pending">Pending Occurrences</option>
+              <option value="completed">Completed Occurrences</option>
+              <option value="missed">Missed Occurrences</option>
+              <option value="overdue">Overdue Occurrences</option>
+            </select>
+          </div>
         )}
-
-        {labels.length > 0 && (
-          <select
-            value={labelFilter}
-            onChange={e => setLabelFilter(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-          >
-            <option value="ALL">All Labels</option>
-            {labels.map(l => (
-              <option key={l.id} value={l.id}>
-                @{l.name}
-              </option>
-            ))}
-          </select>
-        )}
-
-        {(activeLayout === 'list' || activeLayout === 'board') && (
-          <select
-            value={groupBy}
-            onChange={e => setGroupBy(e.target.value as KanbanGroupMode)}
-            className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-          >
-            <option value="status">Group: Status</option>
-            <option value="priority">Group: Priority</option>
-            <option value="assignee">Group: Assignee</option>
-            <option value="department">Group: Department</option>
-            <option value="company">Group: Company</option>
-          </select>
-        )}
-
-        <select
-          value={recurrenceFilter}
-          onChange={e => setRecurrenceFilter(e.target.value as any)}
-          className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-        >
-          <option value="ALL">All Frequencies</option>
-          <option value="one_time">One-time Tasks</option>
-          <option value="recurring">All Recurring</option>
-          <option value="daily">Daily Routines</option>
-          <option value="weekly">Weekly Routines</option>
-          <option value="monthly">Monthly Routines</option>
-        </select>
-
-        <select
-          value={scheduleStatusFilter}
-          onChange={e => setScheduleStatusFilter(e.target.value as any)}
-          className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-        >
-          <option value="ALL">All Schedules</option>
-          <option value="active">Active Schedules</option>
-          <option value="paused">Paused Schedules</option>
-        </select>
-
-        <select
-          value={occurrenceStatusFilter}
-          onChange={e => setOccurrenceStatusFilter(e.target.value as any)}
-          className="px-2.5 py-1.5 rounded-lg border border-surface-container-high bg-white text-xs font-semibold"
-        >
-          <option value="ALL">All Occurrences</option>
-          <option value="pending">Pending Occurrences</option>
-          <option value="completed">Completed Occurrences</option>
-          <option value="missed">Missed Occurrences</option>
-          <option value="overdue">Overdue Occurrences</option>
-        </select>
-
-        <button
-          type="button"
-          onClick={() => setShowCompleted(v => !v)}
-          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
-            showCompleted
-              ? 'bg-primary text-white border-primary'
-              : 'bg-white text-on-surface-variant border-surface-container-high'
-          }`}
-        >
-          {showCompleted ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-          <span>Completed</span>
-        </button>
       </div>
 
       {/* Action Feedback Toast */}

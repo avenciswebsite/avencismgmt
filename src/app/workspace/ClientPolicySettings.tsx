@@ -1,7 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { policyService } from '../../services/policyService';
+import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useModule } from '../../context/ModuleContext';
+import { CONFIGURABLE_MODULES } from '../../modules/moduleRegistry';
+import { ClientModuleConfig } from '../../types';
 import { 
   Sliders, 
   CheckCircle2, 
@@ -19,10 +23,55 @@ import {
 
 export const ClientPolicySettings: React.FC = () => {
   const { clientId } = useParams<{ clientId: string }>();
+  const { currentUser } = useAuth();
   const { activeClient, clientPolicy, refreshWorkspace } = useWorkspace();
+  const { clientModuleConfigs, updateClientModuleConfig } = useModule();
+  const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
 
   const client = activeClient;
   const currentPolicy = clientPolicy;
+
+  const [modDraft, setModDraft] = useState<ClientModuleConfig>({
+    attendance_workforce: true,
+    payroll: true,
+    task_management: true,
+    mom: true,
+  });
+  const [modSaving, setModSaving] = useState(false);
+  const [modFeedback, setModFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  useEffect(() => {
+    if (client?.id && clientModuleConfigs[client.id]) {
+      setModDraft(clientModuleConfigs[client.id]);
+    }
+  }, [client?.id, clientModuleConfigs]);
+
+  const handleModuleToggle = (modId: keyof ClientModuleConfig) => {
+    setModFeedback(null);
+    setModDraft(prev => {
+      const next = { ...prev, [modId]: !prev[modId] };
+      if (modId === 'attendance_workforce' && !next.attendance_workforce) {
+        next.payroll = false;
+      }
+      if (modId === 'payroll' && next.payroll) {
+        next.attendance_workforce = true;
+      }
+      return next;
+    });
+  };
+
+  const handleSaveModules = async () => {
+    if (!client?.id) return;
+    setModSaving(true);
+    setModFeedback(null);
+    const res = await updateClientModuleConfig(client.id, modDraft, 'Updated from Client Policy Settings');
+    setModSaving(false);
+    if (res.success) {
+      setModFeedback({ type: 'success', msg: 'Client module availability updated and audited. Historical data preserved.' });
+    } else {
+      setModFeedback({ type: 'error', msg: res.error || 'Failed to update module availability.' });
+    }
+  };
 
   // Form State for the 20 Policy Domains
   const [salaryDivisor, setSalaryDivisor] = useState(currentPolicy.salaryDivisor);
@@ -170,6 +219,82 @@ export const ClientPolicySettings: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Milestone 2: Client-Wise Module Availability Control */}
+      {isSuperAdmin && (
+        <div className="bg-surface-container-lowest p-5 rounded-xl border border-outline-variant/40 shadow-card space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-container-high">
+            <div>
+              <h2 className="font-serif text-lg text-primary font-normal">Client Service Modules</h2>
+              <p className="text-xs text-on-surface-variant">
+                Enable or disable modules independently for <strong>{client.name}</strong>. Disabling a module hides client access while preserving historical records and Avencis internal task workflows.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={modSaving}
+              onClick={handleSaveModules}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary hover:bg-primary-dark text-white text-xs font-bold disabled:opacity-50 shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{modSaving ? 'Saving...' : 'Save Module Configuration'}</span>
+            </button>
+          </div>
+
+          {modFeedback && (
+            <div
+              className={`p-3 rounded-lg text-xs font-medium ${
+                modFeedback.type === 'success'
+                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                  : 'bg-error/10 border border-error/20 text-error'
+              }`}
+            >
+              {modFeedback.msg}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {CONFIGURABLE_MODULES.map(mod => {
+              const enabled = modDraft[mod.id];
+              return (
+                <label
+                  key={mod.id}
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                    enabled
+                      ? 'bg-primary/5 border-primary/40'
+                      : 'bg-surface-container-low border-outline-variant/30 opacity-85'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={() => handleModuleToggle(mod.id)}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <div className="flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-primary">{mod.name}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-surface-container text-on-surface-variant'
+                        }`}
+                      >
+                        {enabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-on-surface-variant leading-snug">{mod.description}</p>
+                    {mod.id === 'payroll' && !modDraft.attendance_workforce && (
+                      <p className="text-[10px] text-amber-700 font-semibold">
+                        Dependency: Enabling Payroll will also enable Attendance &amp; Workforce Management.
+                      </p>
+                    )}
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Grid of Policy Domains */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">

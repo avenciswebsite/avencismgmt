@@ -10,7 +10,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useAuth } from '../../../context/AuthContext';
 import { useWorkspace } from '../../../context/WorkspaceContext';
 import { useModule } from '../../../context/ModuleContext';
-import { employeeService, policyService } from '../../../services';
+import { authService, employeeService, policyService } from '../../../services';
 import { DepartmentRow, EmployeeRow } from '../../../services/serviceTypes';
 import {
   CompanyKPI,
@@ -62,6 +62,7 @@ export interface TaskDataContextType {
   recurringSchedules: TaskRecurrenceRule[];
   occurrences: TaskOccurrence[];
   employees: EmployeeRow[];
+  avencisUsers: { id: string; fullName: string; email: string; employeeId?: string | null; role: string }[];
   departments: DepartmentRow[];
   userPrefs: TaskUserPreferences | null;
   moduleSettings: TaskModuleSettings | null;
@@ -125,6 +126,7 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [recurringSchedules, setRecurringSchedules] = useState<TaskRecurrenceRule[]>([]);
   const [occurrences, setOccurrences] = useState<TaskOccurrence[]>([]);
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
+  const [avencisUsers, setAvencisUsers] = useState<{ id: string; fullName: string; email: string; employeeId?: string | null; role: string }[]>([]);
   const [departments, setDepartments] = useState<DepartmentRow[]>([]);
   const [userPrefs, setUserPrefs] = useState<TaskUserPreferences | null>(null);
   const [moduleSettings, setModuleSettings] = useState<TaskModuleSettings | null>(null);
@@ -186,14 +188,20 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsLoading(true);
     setSchemaError(null);
 
-    const effectiveScope = currentUser.role === 'super_admin' ? taskCompanyScope : currentUser.clientId || '';
-    if (!effectiveScope) {
+    const isPersonalScope = taskCompanyScope === 'PERSONAL';
+    const isSuper = currentUser.role === 'super_admin' || Boolean(currentUser.isAvencisStaff);
+    const avencisInternalClient = availableClients.find(c => c.isInternal || c.code === 'AVENCIS');
+    const queryClientScope = isPersonalScope
+      ? (isSuper ? 'ALL' : currentUser.clientId || avencisInternalClient?.id || '')
+      : (isSuper ? taskCompanyScope : currentUser.clientId || '');
+
+    if (!queryClientScope) {
       setIsLoading(false);
       return;
     }
 
     try {
-      await recurringScheduleService.reconcileSchedules(effectiveScope).catch(() => null);
+      await recurringScheduleService.reconcileSchedules(queryClientScope).catch(() => null);
 
       const [
         tasksRes,
@@ -209,20 +217,30 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         empRes,
         recRulesRes,
         occRes,
+        usersRes,
       ] = await Promise.all([
-        taskService.getTasks({ clientId: effectiveScope, includeCompleted: true, includeArchived: true }, callerScope),
-        projectService.getProjects(effectiveScope, callerScope),
-        objectiveKpiService.getObjectives(effectiveScope, callerScope),
-        objectiveKpiService.getKPIs(effectiveScope, callerScope),
-        taskFilterLabelService.getLabels(effectiveScope),
-        taskFilterLabelService.getSavedFilters(effectiveScope),
-        taskFilterLabelService.getTemplates(effectiveScope),
-        taskApprovalService.getApprovals(effectiveScope, callerScope),
+        taskService.getTasks(
+          {
+            clientId: queryClientScope,
+            contextType: isPersonalScope ? 'personal' : undefined,
+            includeCompleted: true,
+            includeArchived: true,
+          },
+          callerScope
+        ),
+        projectService.getProjects(queryClientScope, callerScope),
+        objectiveKpiService.getObjectives(queryClientScope, callerScope),
+        objectiveKpiService.getKPIs(queryClientScope, callerScope),
+        taskFilterLabelService.getLabels(queryClientScope),
+        taskFilterLabelService.getSavedFilters(queryClientScope),
+        taskFilterLabelService.getTemplates(queryClientScope),
+        taskApprovalService.getApprovals(queryClientScope, callerScope),
         taskNotificationAnalyticsService.getNotifications(currentUser.id),
         taskFilterLabelService.getUserPreferences(currentUser.id),
-        employeeService.getEmployees(effectiveScope !== 'ALL' ? { clientId: effectiveScope } : undefined, callerScope),
-        recurringScheduleService.getRecurringSchedules(effectiveScope, callerScope),
-        recurringScheduleService.getOccurrences({ clientId: effectiveScope }, callerScope),
+        employeeService.getEmployees(queryClientScope !== 'ALL' ? { clientId: queryClientScope } : undefined, callerScope),
+        recurringScheduleService.getRecurringSchedules(queryClientScope, callerScope),
+        recurringScheduleService.getOccurrences({ clientId: queryClientScope }, callerScope),
+        isSuper ? authService.getAllUsers() : Promise.resolve({ success: true, data: [] as any[] }),
       ]);
 
       if (!tasksRes.success && tasksRes.error?.message?.includes('Migrations 26-29')) {
@@ -232,16 +250,26 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const clientNameMap = new Map(availableClients.map(c => [c.id, c.name]));
       const emps = empRes.success && empRes.data ? empRes.data : [];
       const empMap = new Map(emps.map(e => [e.id, `${e.first_name} ${e.last_name}`]));
+      const avencisList = (usersRes?.success && Array.isArray(usersRes.data) ? usersRes.data : [])
+        .filter((u: any) => u.is_active !== false && (u.role === 'super_admin' || u.is_avencis_staff))
+        .map((u: any) => ({
+          id: u.id,
+          fullName: u.full_name || u.email,
+          email: u.email,
+          employeeId: u.employee_id || null,
+          role: u.role,
+        }));
+      const userMap = new Map(avencisList.map(u => [u.id, u.fullName]));
       const projMap = new Map((projsRes.data || []).map(p => [p.id, p.name]));
       const objMap = new Map((objsRes.data || []).map(o => [o.id, o.title]));
       const kpiMap = new Map((kpisRes.data || []).map(k => [k.id, k.name]));
 
       // Load departments for selected client or all clients
       let deptList: DepartmentRow[] = [];
-      if (effectiveScope !== 'ALL') {
-        const dRes = await policyService.getDepartments(effectiveScope);
+      if (queryClientScope !== 'ALL') {
+        const dRes = await policyService.getDepartments(queryClientScope);
         if (dRes.success && dRes.data) deptList = dRes.data;
-        const setRes = await taskNotificationAnalyticsService.getModuleSettings(effectiveScope);
+        const setRes = await taskNotificationAnalyticsService.getModuleSettings(queryClientScope);
         if (setRes.success && setRes.data) setModuleSettings(setRes.data);
       } else {
         const dResults = await Promise.all(availableClients.map(c => policyService.getDepartments(c.id)));
@@ -250,15 +278,21 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       }
       const deptMap = new Map(deptList.map(d => [d.id, d.name]));
-      const recList = recRulesRes.data || [];
+      const recList = (recRulesRes.data || []).filter(r =>
+        isPersonalScope ? (r.contextType === 'personal' || r.visibility === 'private_personal') : true
+      );
       const occList = occRes.data || [];
       const recMap = new Map(
         recList.map(r => [
           r.id,
           {
             ...r,
-            clientName: clientNameMap.get(r.clientId),
-            primaryAssigneeName: r.primaryAssigneeId ? empMap.get(r.primaryAssigneeId) : undefined,
+            clientName: r.contextType === 'personal' ? 'Personal' : clientNameMap.get(r.clientId),
+            primaryAssigneeName: r.primaryAssigneeId
+              ? empMap.get(r.primaryAssigneeId)
+              : r.assigneeUserId
+              ? userMap.get(r.assigneeUserId)
+              : undefined,
             departmentName: r.departmentId ? deptMap.get(r.departmentId) : undefined,
             projectName: r.projectId ? projMap.get(r.projectId) : undefined,
           },
@@ -269,8 +303,12 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const hydratedTasks = (tasksRes.data || []).map(t => ({
         ...t,
-        clientName: t.clientName || clientNameMap.get(t.clientId),
-        primaryAssigneeName: t.primaryAssigneeId ? empMap.get(t.primaryAssigneeId) || t.primaryAssigneeName : undefined,
+        clientName: t.contextType === 'personal' ? 'Personal' : (t.clientName || clientNameMap.get(t.clientId)),
+        primaryAssigneeName: t.primaryAssigneeId
+          ? empMap.get(t.primaryAssigneeId) || t.primaryAssigneeName
+          : t.assigneeUserId
+          ? userMap.get(t.assigneeUserId) || t.primaryAssigneeName
+          : undefined,
         projectName: t.projectId ? projMap.get(t.projectId) || t.projectName : undefined,
         departmentName: t.departmentId ? deptMap.get(t.departmentId) || t.departmentName : undefined,
         objectiveTitle: t.objectiveId ? objMap.get(t.objectiveId) : undefined,
@@ -284,6 +322,7 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setRecurringSchedules(Array.from(recMap.values()));
       setOccurrences(occList);
       setTasks(hydratedTasks);
+      setAvencisUsers(avencisList);
       setProjects((projsRes.data || []).map(p => ({ ...p, clientName: clientNameMap.get(p.clientId) })));
       setObjectives(
         (objsRes.data || []).map(o => ({
@@ -552,6 +591,7 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       recurringSchedules,
       occurrences,
       employees,
+      avencisUsers,
       departments,
       userPrefs,
       moduleSettings,
@@ -600,6 +640,7 @@ export const TaskDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       recurringSchedules,
       occurrences,
       employees,
+      avencisUsers,
       departments,
       userPrefs,
       moduleSettings,

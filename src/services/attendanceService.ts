@@ -939,4 +939,473 @@ export const attendanceService = {
       reason: wfhReason,
     }, callerScope);
   },
+
+  /**
+   * Batch loads the Monthly Attendance Master Panel matrix (Employees × Days of Month)
+   * with zero per-cell queries.
+   */
+  async getMonthlyAttendanceMatrix(
+    clientId: string,
+    year: number,
+    month: number, // 1..12
+    callerScope?: CallerScope
+  ): Promise<ServiceResponse<MonthlyAttendanceMatrixResult>> {
+    if (!clientId) {
+      return errorResponse(createValidationError('Client ID is required.', 'clientId'));
+    }
+    if (month < 1 || month > 12 || year < 2000) {
+      return errorResponse(createValidationError('Valid year and month are required.'));
+    }
+    if (callerScope?.role && callerScope.role !== 'super_admin' && callerScope.clientId !== clientId) {
+      return errorResponse(createPermissionError('Cross-tenant attendance matrix access denied.'));
+    }
+
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const mm = String(month).padStart(2, '0');
+    const startStr = `${year}-${mm}-01`;
+    const endStr = `${year}-${mm}-${String(daysInMonth).padStart(2, '0')}`;
+    const istToday = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+
+    try {
+      let emps: any[] = [];
+      let records: any[] = [];
+      let leaves: any[] = [];
+      let corrections: any[] = [];
+      let holidays: any[] = [];
+      let depts: any[] = [];
+      let weeklyOffDays: string[] = ['SUN'];
+      let payrollLocked = false;
+      let payrollRunStatus: string | null = null;
+
+      if (isMockMode()) {
+        emps = store.getEmployees(clientId).map(e => ({
+          id: e.id,
+          client_id: e.clientId,
+          employee_code: e.employeeCode,
+          first_name: e.firstName,
+          last_name: e.lastName,
+          designation: e.designation,
+          department_id: e.departmentId,
+          employment_arrangement: e.employmentType === 'CONTRACT' ? 'DIRECT_CONTRACT' : 'DIRECT_PERMANENT',
+          joining_date: e.joiningDate,
+          status: e.status || 'ACTIVE',
+        }));
+        records = store.getAttendanceRecords(clientId).filter(r => r.date >= startStr && r.date <= endStr).map(r => ({
+          id: r.id,
+          employee_id: r.employeeId,
+          date: r.date,
+          check_in_time: r.checkInTime,
+          check_out_time: r.checkOutTime,
+          total_hours: r.totalHours,
+          status: r.status,
+          location_name: r.locationName,
+          is_regularised: r.isRegularised,
+          updated_at: null,
+        }));
+        depts = store.getDepartments(clientId).map(d => ({ id: d.id, name: d.name }));
+        const pol = store.getClientPolicy(clientId);
+        if (pol?.weeklyOffDays?.length) weeklyOffDays = pol.weeklyOffDays.map(d => d.toUpperCase());
+      } else {
+        const [empRes, recRes, leaveRes, corrRes, holRes, polRes, deptRes, payRes] = await Promise.all([
+          supabase
+            .from('employees')
+            .select('id, client_id, employee_code, first_name, last_name, designation, department_id, employment_arrangement, joining_date, status')
+            .eq('client_id', clientId)
+            .order('employee_code', { ascending: true }),
+          supabase
+            .from('daily_attendance_records')
+            .select('*')
+            .eq('client_id', clientId)
+            .gte('date', startStr)
+            .lte('date', endStr),
+          supabase
+            .from('leave_requests')
+            .select('id, employee_id, leave_type, start_date, end_date, status')
+            .eq('client_id', clientId)
+            .in('status', ['APPROVED', 'PENDING'])
+            .lte('start_date', endStr)
+            .gte('end_date', startStr),
+          supabase
+            .from('attendance_corrections')
+            .select('id, employee_id, date, status, reason, correction_source, previous_status, new_status, requested_check_in, requested_check_out')
+            .eq('client_id', clientId)
+            .gte('date', startStr)
+            .lte('date', endStr)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('statutory_holidays')
+            .select('id, date, name')
+            .eq('client_id', clientId)
+            .gte('date', startStr)
+            .lte('date', endStr),
+          supabase
+            .from('client_policies')
+            .select('weekly_off_days, standard_working_hours')
+            .eq('client_id', clientId)
+            .maybeSingle(),
+          supabase
+            .from('departments')
+            .select('id, name')
+            .eq('client_id', clientId),
+          supabase
+            .from('payroll_runs')
+            .select('id, status')
+            .eq('client_id', clientId)
+            .eq('period_month', month)
+            .eq('period_year', year),
+        ]);
+
+        if (empRes.error) return errorResponse(handleSupabaseError(empRes.error, 'attendanceService.getMonthlyAttendanceMatrix'));
+        if (recRes.error) return errorResponse(handleSupabaseError(recRes.error, 'attendanceService.getMonthlyAttendanceMatrix'));
+
+        emps = empRes.data || [];
+        records = recRes.data || [];
+        leaves = leaveRes.data || [];
+        corrections = corrRes.data || [];
+        holidays = holRes.data || [];
+        depts = deptRes.data || [];
+        if (polRes.data?.weekly_off_days?.length) {
+          weeklyOffDays = polRes.data.weekly_off_days.map((d: string) => String(d).toUpperCase());
+        }
+        const runs = payRes.data || [];
+        payrollLocked = runs.some((r: any) => r.status === 'locked');
+        payrollRunStatus = runs[0]?.status || null;
+      }
+
+      const deptMap = new Map<string, string>(depts.map((d: any) => [d.id, d.name]));
+      const holidayMap = new Map<string, string>(holidays.map((h: any) => [h.date, h.name]));
+
+      const recMap = new Map<string, any>();
+      for (const r of records) {
+        recMap.set(`${r.employee_id}:${r.date}`, r);
+      }
+
+      const corrMap = new Map<string, any[]>();
+      for (const c of corrections) {
+        const key = `${c.employee_id}:${c.date}`;
+        if (!corrMap.has(key)) corrMap.set(key, []);
+        corrMap.get(key)!.push(c);
+      }
+
+      const DAY_NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+      const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const isWeeklyOffDay = (dayCode: string, dowIdx: number) =>
+        weeklyOffDays.some(w => {
+          const norm = w.slice(0, 3).toUpperCase();
+          return norm === dayCode || w === String(dowIdx);
+        });
+
+      const days: MatrixDayHeader[] = [];
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dd = String(d).padStart(2, '0');
+        const dateStr = `${year}-${mm}-${dd}`;
+        const dt = new Date(year, month - 1, d);
+        const dow = dt.getDay();
+        const code = DAY_NAMES[dow];
+        days.push({
+          day: d,
+          date: dateStr,
+          weekdayShort: DAY_SHORT[dow],
+          isWeeklyOff: isWeeklyOffDay(code, dow),
+          holidayName: holidayMap.get(dateStr) || null,
+          isToday: dateStr === istToday,
+          isFuture: dateStr > istToday,
+        });
+      }
+
+      const rows: MatrixEmployeeRow[] = emps.map((emp: any) => {
+        const empLeaves = leaves.filter((l: any) => l.employee_id === emp.id);
+        const cells: Record<string, MatrixCell> = {};
+        let present = 0;
+        let absent = 0;
+        let wfh = 0;
+        let halfDay = 0;
+        let leaveDays = 0;
+        let weeklyOffs = 0;
+        let holidaysCount = 0;
+        let missingPunchCount = 0;
+        let pendingRegCount = 0;
+        let applicableWorkingDays = 0;
+        let earnedWorkUnits = 0;
+
+        for (const day of days) {
+          const key = `${emp.id}:${day.date}`;
+          const rec = recMap.get(key);
+          const dayCorrs = corrMap.get(key) || [];
+          const pendingCorr = dayCorrs.find((c: any) => c.status === 'PENDING');
+          const latestApprovedCorr = dayCorrs.find((c: any) => c.status === 'APPROVED');
+          const approvedLeave = empLeaves.find(
+            (l: any) => l.status === 'APPROVED' && l.start_date <= day.date && l.end_date >= day.date
+          );
+
+          const isBeforeJoining = Boolean(emp.joining_date && day.date < emp.joining_date);
+          let status: MatrixCellStatus = 'UNMARKED';
+          let missingPunch = false;
+
+          if (isBeforeJoining) {
+            status = 'BEFORE_JOINING';
+          } else if (rec) {
+            if (rec.status === 'WORK_FROM_HOME' || (rec.status === 'PRESENT' && rec.location_name === 'Work From Home')) {
+              status = 'WORK_FROM_HOME';
+            } else {
+              status = rec.status as MatrixCellStatus;
+            }
+            if (!day.isFuture && day.date < istToday && rec.check_in_time && !rec.check_out_time && ['PRESENT', 'LATE'].includes(rec.status)) {
+              missingPunch = true;
+              missingPunchCount++;
+            }
+          } else if (approvedLeave) {
+            status = approvedLeave.leave_type === 'LWP' ? 'UNPAID_LEAVE' : 'PAID_LEAVE';
+          } else if (pendingCorr) {
+            status = 'PENDING_REGULARISATION';
+          } else if (day.holidayName) {
+            status = 'HOLIDAY';
+          } else if (day.isWeeklyOff) {
+            status = 'WEEKLY_OFF';
+          } else if (day.isFuture) {
+            status = 'FUTURE';
+          } else {
+            status = 'UNMARKED';
+          }
+
+          if (pendingCorr) {
+            pendingRegCount++;
+          }
+
+          if (status === 'PRESENT' || status === 'LATE' || status === 'ON_DUTY') {
+            present++;
+            applicableWorkingDays++;
+            earnedWorkUnits += 1;
+          } else if (status === 'WORK_FROM_HOME') {
+            wfh++;
+            applicableWorkingDays++;
+            earnedWorkUnits += 1;
+          } else if (status === 'HALF_DAY') {
+            halfDay++;
+            applicableWorkingDays++;
+            earnedWorkUnits += 0.5;
+          } else if (status === 'ABSENT' || status === 'UNPAID_LEAVE') {
+            absent++;
+            applicableWorkingDays++;
+          } else if (status === 'PAID_LEAVE') {
+            leaveDays++;
+          } else if (status === 'WEEKLY_OFF') {
+            weeklyOffs++;
+          } else if (status === 'HOLIDAY') {
+            holidaysCount++;
+          } else if (status === 'UNMARKED' || status === 'PENDING_REGULARISATION') {
+            applicableWorkingDays++;
+          }
+
+          cells[day.date] = {
+            date: day.date,
+            status,
+            rawStatus: rec?.status || null,
+            checkInTime: rec?.check_in_time || null,
+            checkOutTime: rec?.check_out_time || null,
+            totalHours: rec?.total_hours != null ? Number(rec.total_hours) : null,
+            locationName: rec?.location_name || null,
+            isRegularised: Boolean(rec?.is_regularised),
+            correctionSource: rec?.correction_source || latestApprovedCorr?.correction_source || null,
+            correctionReason: rec?.correction_reason || latestApprovedCorr?.reason || null,
+            missingPunch,
+            hasPendingRegularisation: Boolean(pendingCorr),
+            holidayName: day.holidayName,
+            updatedAt: rec?.updated_at || null,
+          };
+        }
+
+        const attendancePercent =
+          applicableWorkingDays > 0
+            ? Math.round((earnedWorkUnits / applicableWorkingDays) * 1000) / 10
+            : null;
+
+        return {
+          employeeId: emp.id,
+          employeeCode: emp.employee_code,
+          fullName: `${emp.first_name} ${emp.last_name}`.trim(),
+          designation: emp.designation,
+          departmentId: emp.department_id || null,
+          departmentName: (emp.department_id && deptMap.get(emp.department_id)) || 'General',
+          employmentArrangement: emp.employment_arrangement || 'DIRECT_PERMANENT',
+          employeeStatus: emp.status,
+          joiningDate: emp.joining_date,
+          cells,
+          summary: {
+            present,
+            absent,
+            wfh,
+            halfDay,
+            leaveDays,
+            weeklyOffs,
+            holidays: holidaysCount,
+            missingPunch: missingPunchCount,
+            pendingRegularisation: pendingRegCount,
+            applicableWorkingDays,
+            attendancePercent,
+          },
+        };
+      });
+
+      return successResponse({
+        clientId,
+        year,
+        month,
+        daysInMonth,
+        payrollLocked,
+        payrollRunStatus,
+        days,
+        rows,
+      });
+    } catch (err) {
+      return errorResponse(handleSupabaseError(err, 'attendanceService.getMonthlyAttendanceMatrix'));
+    }
+  },
+
+  /**
+   * Executes an audited Super Admin cell attendance correction from the Monthly Master Panel.
+   * Respects locked payroll runs, never fabricates punch timestamps, and requires a reason.
+   */
+  async superadminCorrectAttendance(
+    payload: {
+      employeeId: string;
+      date: string;
+      newStatus: MatrixCorrectionTargetStatus;
+      reason: string;
+      expectedUpdatedAt?: string | null;
+    },
+    callerScope?: CallerScope
+  ): Promise<ServiceResponse<{
+    recordId: string;
+    correctionId: string;
+    previousStatus: string;
+    newStatus: string;
+    updatedAt: string;
+  }>> {
+    if (callerScope?.role && callerScope.role !== 'super_admin') {
+      return errorResponse(createPermissionError('Only Avencis Super Admins can apply Master Panel attendance overrides.'));
+    }
+    if (!payload.employeeId || !payload.date) {
+      return errorResponse(createValidationError('Employee ID and date are required.'));
+    }
+    if (!payload.reason || payload.reason.trim().length < 3) {
+      return errorResponse(createValidationError('Please enter a valid correction reason (minimum 3 characters).', 'reason'));
+    }
+
+    if (isMockMode()) {
+      return successResponse({
+        recordId: `mock-att-${Date.now()}`,
+        correctionId: `mock-corr-${Date.now()}`,
+        previousStatus: 'UNMARKED',
+        newStatus: payload.newStatus,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    try {
+      const { data, error } = await (supabase as any).rpc('superadmin_correct_attendance_atomic', {
+        p_employee_id: payload.employeeId,
+        p_date: payload.date,
+        p_new_status: payload.newStatus,
+        p_reason: payload.reason.trim(),
+        p_expected_updated_at: payload.expectedUpdatedAt || null,
+      });
+      if (error) {
+        return errorResponse(handleSupabaseError(error, 'attendanceService.superadminCorrectAttendance'));
+      }
+      return successResponse({
+        recordId: data?.record_id,
+        correctionId: data?.correction_id,
+        previousStatus: data?.previous_status,
+        newStatus: data?.new_status,
+        updatedAt: data?.updated_at,
+      });
+    } catch (err) {
+      return errorResponse(handleSupabaseError(err, 'attendanceService.superadminCorrectAttendance'));
+    }
+  },
 };
+
+export type MatrixCorrectionTargetStatus =
+  | 'PRESENT'
+  | 'ABSENT'
+  | 'WORK_FROM_HOME'
+  | 'HALF_DAY'
+  | 'LATE'
+  | 'ON_DUTY'
+  | 'PAID_LEAVE'
+  | 'UNPAID_LEAVE'
+  | 'WEEKLY_OFF'
+  | 'HOLIDAY';
+
+export type MatrixCellStatus =
+  | MatrixCorrectionTargetStatus
+  | 'PENDING_REGULARISATION'
+  | 'MISSING_PUNCH'
+  | 'UNMARKED'
+  | 'BEFORE_JOINING'
+  | 'FUTURE';
+
+export interface MatrixDayHeader {
+  day: number;
+  date: string;
+  weekdayShort: string;
+  isWeeklyOff: boolean;
+  holidayName: string | null;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+export interface MatrixCell {
+  date: string;
+  status: MatrixCellStatus;
+  rawStatus: string | null;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  totalHours: number | null;
+  locationName: string | null;
+  isRegularised: boolean;
+  correctionSource: string | null;
+  correctionReason: string | null;
+  missingPunch: boolean;
+  hasPendingRegularisation: boolean;
+  holidayName: string | null;
+  updatedAt: string | null;
+}
+
+export interface MatrixEmployeeRow {
+  employeeId: string;
+  employeeCode: string;
+  fullName: string;
+  designation: string;
+  departmentId: string | null;
+  departmentName: string;
+  employmentArrangement: string;
+  employeeStatus: string;
+  joiningDate: string;
+  cells: Record<string, MatrixCell>;
+  summary: {
+    present: number;
+    absent: number;
+    wfh: number;
+    halfDay: number;
+    leaveDays: number;
+    weeklyOffs: number;
+    holidays: number;
+    missingPunch: number;
+    pendingRegularisation: number;
+    applicableWorkingDays: number;
+    attendancePercent: number | null;
+  };
+}
+
+export interface MonthlyAttendanceMatrixResult {
+  clientId: string;
+  year: number;
+  month: number;
+  daysInMonth: number;
+  payrollLocked: boolean;
+  payrollRunStatus: string | null;
+  days: MatrixDayHeader[];
+  rows: MatrixEmployeeRow[];
+}

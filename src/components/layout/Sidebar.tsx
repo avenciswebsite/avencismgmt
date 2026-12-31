@@ -40,7 +40,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { currentUser } = useAuth();
   const { activeClient, activeClientId } = useWorkspace();
-  const { activeModule, availableModules, switchModule } = useModule();
+  const { activeModule, availableModules, switchModule, isConfigurableModuleEnabled } = useModule();
   const location = useLocation();
 
   if (activeModule === 'task_performance') {
@@ -53,10 +53,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   }
 
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
   const isEmployee = currentUser?.role === 'employee';
-  const isInClientWorkspace = location.pathname.startsWith('/workspace');
+  const isInClientWorkspace = location.pathname.startsWith('/workspace') || location.pathname.startsWith('/mom');
   const path = location.pathname.toLowerCase();
+  const targetClientId = activeClientId || activeClient?.id || currentUser?.clientId || '';
+  const hasAttendance = targetClientId ? isConfigurableModuleEnabled(targetClientId, 'attendance_workforce') : true;
+  const hasPayroll = targetClientId ? isConfigurableModuleEnabled(targetClientId, 'payroll') : true;
+  const hasMom = isSuperAdmin || (targetClientId ? isConfigurableModuleEnabled(targetClientId, 'mom') : false);
+  const canAccessMom = isSuperAdmin || (['client_admin', 'hr_admin', 'client_manager', 'location_manager'].includes(currentUser?.role || '') && hasMom);
 
   // Helper for consistent navigation item styling with prominent active highlighting
   const getNavItemClasses = (isActive: boolean) =>
@@ -346,7 +351,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           /* Client Workspace Navigation */
           <>
             {/* Manager Self-Service Quick Access */}
-            {['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(currentUser?.role || '') && (
+            {['client_admin', 'client_manager', 'hr_admin', 'payroll_admin', 'location_manager'].includes(currentUser?.role || '') && hasAttendance && (
               <div className="mb-2 pb-2 border-b border-white/10">
                 <div className="px-3 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-accent-light">
                   Manager Self-Service
@@ -378,62 +383,81 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span>Client Overview</span>
             </NavLink>
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/employees` : '/workspace/employees'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspaceEmployeesActive)}
-            >
-              <Users className={getIconClasses(isWorkspaceEmployeesActive)} />
-              <span>Employees Directory</span>
-            </NavLink>
+            {hasAttendance && (
+              <>
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/employees` : '/workspace/employees'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspaceEmployeesActive)}
+                >
+                  <Users className={getIconClasses(isWorkspaceEmployeesActive)} />
+                  <span>Employees Directory</span>
+                </NavLink>
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/attendance` : '/workspace/attendance'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspaceAttendanceActive)}
-            >
-              <CalendarCheck className={getIconClasses(isWorkspaceAttendanceActive)} />
-              <span>Attendance Command</span>
-            </NavLink>
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/attendance` : '/workspace/attendance'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspaceAttendanceActive)}
+                >
+                  <CalendarCheck className={getIconClasses(isWorkspaceAttendanceActive)} />
+                  <span>Attendance Command</span>
+                </NavLink>
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/attendance/regularisations` : '/workspace/regularisations'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspaceRegularisationActive)}
-            >
-              <Clock className={getIconClasses(isWorkspaceRegularisationActive)} />
-              <span>Regularisation Queue</span>
-            </NavLink>
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/attendance/regularisations` : '/workspace/regularisations'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspaceRegularisationActive)}
+                >
+                  <Clock className={getIconClasses(isWorkspaceRegularisationActive)} />
+                  <span>Regularisation Queue</span>
+                </NavLink>
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/leave` : '/workspace/leave'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspaceLeaveActive)}
-            >
-              <FileText className={getIconClasses(isWorkspaceLeaveActive)} />
-              <span>Leave Management</span>
-            </NavLink>
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/leave` : '/workspace/leave'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspaceLeaveActive)}
+                >
+                  <FileText className={getIconClasses(isWorkspaceLeaveActive)} />
+                  <span>Leave Management</span>
+                </NavLink>
+              </>
+            )}
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/payroll` : '/workspace/payroll'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspacePayrollActive)}
-            >
-              <DollarSign className={getIconClasses(isWorkspacePayrollActive)} />
-              <span>Payroll Processing</span>
-            </NavLink>
+            {hasPayroll && (
+              <>
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/payroll` : '/workspace/payroll'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspacePayrollActive)}
+                >
+                  <DollarSign className={getIconClasses(isWorkspacePayrollActive)} />
+                  <span>Payroll Processing</span>
+                </NavLink>
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/payroll/payslips` : '/workspace/payslips'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspacePayslipsActive)}
-            >
-              <Receipt className={getIconClasses(isWorkspacePayslipsActive)} />
-              <span>Payslips Archive</span>
-            </NavLink>
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/payroll/payslips` : '/workspace/payslips'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspacePayslipsActive)}
+                >
+                  <Receipt className={getIconClasses(isWorkspacePayslipsActive)} />
+                  <span>Payslips Archive</span>
+                </NavLink>
+              </>
+            )}
+
+            {canAccessMom && (
+              <NavLink
+                to="/mom"
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(path.startsWith('/mom'))}
+              >
+                <FileText className={getIconClasses(path.startsWith('/mom'))} />
+                <span>Minutes of Meeting</span>
+              </NavLink>
+            )}
 
             <div className="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/40">
-              Governance & Policies
+              Governance &amp; Policies
             </div>
 
             <NavLink
@@ -445,14 +469,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span>Organization Profile</span>
             </NavLink>
 
-            <NavLink
-              to={effectiveClientId ? `/workspace/${effectiveClientId}/locations` : '/workspace/locations'}
-              onClick={onCloseMobile}
-              className={() => getNavItemClasses(isWorkspaceLocationsActive)}
-            >
-              <MapPin className={getIconClasses(isWorkspaceLocationsActive)} />
-              <span>Work Locations & Geofence</span>
-            </NavLink>
+            {hasAttendance && (
+              <NavLink
+                to={effectiveClientId ? `/workspace/${effectiveClientId}/locations` : '/workspace/locations'}
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(isWorkspaceLocationsActive)}
+              >
+                <MapPin className={getIconClasses(isWorkspaceLocationsActive)} />
+                <span>Work Locations &amp; Geofence</span>
+              </NavLink>
+            )}
 
             <NavLink
               to={effectiveClientId ? `/workspace/${effectiveClientId}/settings` : '/workspace/policies'}
@@ -460,7 +486,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={() => getNavItemClasses(isWorkspacePolicyActive)}
             >
               <Sliders className={getIconClasses(isWorkspacePolicyActive)} />
-              <span>Client Policy Engine</span>
+              <span>Modules &amp; Policies</span>
             </NavLink>
 
             <NavLink
@@ -550,6 +576,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <ShieldCheck className={getIconClasses(isAuditActive)} />
               <span>Security Audit Logs</span>
             </NavLink>
+
+            {canAccessMom && (
+              <NavLink
+                to="/mom"
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(path.startsWith('/mom'))}
+              >
+                <FileText className={getIconClasses(path.startsWith('/mom'))} />
+                <span>Minutes of Meeting</span>
+              </NavLink>
+            )}
           </>
         )}
       </nav>

@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useModule } from '../../context/ModuleContext';
+import { CONFIGURABLE_MODULES } from '../../modules/moduleRegistry';
+import { ClientModuleConfig } from '../../types';
 import { policyService, formatErrorMessage } from '../../services';
 import { 
   Building2, 
@@ -41,18 +44,38 @@ export const ClientOnboardWizard: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   const { switchClient, refreshWorkspace } = useWorkspace();
+  const { updateClientModuleConfig } = useModule();
 
   const [step, setStep] = useState(1);
   const totalSteps = 6;
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Step 1: Organisation Profile
+  // Step 1: Organisation Profile & Module Availability
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [industry, setIndustry] = useState('');
   const [contactPerson, setContactPerson] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [moduleConfig, setModuleConfig] = useState<ClientModuleConfig>({
+    attendance_workforce: true,
+    payroll: true,
+    task_management: true,
+    mom: true,
+  });
+
+  const handleToggleModule = (modId: keyof ClientModuleConfig) => {
+    setModuleConfig(prev => {
+      const next = { ...prev, [modId]: !prev[modId] };
+      if (modId === 'attendance_workforce' && !next.attendance_workforce) {
+        next.payroll = false;
+      }
+      if (modId === 'payroll' && next.payroll) {
+        next.attendance_workforce = true;
+      }
+      return next;
+    });
+  };
 
   // Step 2: Legal & Payroll Entity
   const [legalName, setLegalName] = useState('');
@@ -136,6 +159,7 @@ export const ClientOnboardWizard: React.FC = () => {
 
     try {
       // 1. Create Client via policyService
+      const isConsultancyOnly = !moduleConfig.attendance_workforce && !moduleConfig.payroll;
       const clientRes = await policyService.createClient({
         name: name.trim(),
         code: code.toUpperCase().trim(),
@@ -144,6 +168,7 @@ export const ClientOnboardWizard: React.FC = () => {
         contact_person: contactPerson.trim() || 'Operations Contact',
         contact_email: contactEmail.trim() || 'admin@client.com',
         contact_phone: contactPhone.trim() || '+91 98000 00000',
+        ...( { is_consultancy: isConsultancyOnly } as any ),
       });
 
       if (!clientRes.success || !clientRes.data) {
@@ -153,6 +178,13 @@ export const ClientOnboardWizard: React.FC = () => {
       }
 
       const createdClientId = clientRes.data.id;
+
+      // Persist selected client-wise modules
+      await updateClientModuleConfig(
+        createdClientId,
+        moduleConfig,
+        'Configured during client onboarding'
+      );
 
       // 2. Add Legal Entity if provided
       if (legalName.trim()) {
@@ -206,18 +238,20 @@ export const ClientOnboardWizard: React.FC = () => {
         }
       }
 
-      // 5. Save Policy Configuration
-      await policyService.updateClientPolicy(createdClientId, {
-        is_configured: true,
-        salary_divisor: salaryDivisor,
-        overtime_method: overtimeMethod,
-        overtime_rate: parseFloat(overtimeRate) || 1.5,
-        late_grace_minutes: parseInt(lateGraceMinutes) || 15,
-        monthly_paid_leave_accrual: parseFloat(monthlyLeave) || 2.0,
-        pf_enabled: pfEnabled,
-        esic_enabled: esicEnabled,
-        pt_enabled: ptEnabled,
-      });
+      // 5. Save Policy Configuration (only required when Attendance or Payroll is enabled)
+      if (moduleConfig.attendance_workforce || moduleConfig.payroll) {
+        await policyService.updateClientPolicy(createdClientId, {
+          is_configured: true,
+          salary_divisor: salaryDivisor,
+          overtime_method: overtimeMethod,
+          overtime_rate: parseFloat(overtimeRate) || 1.5,
+          late_grace_minutes: parseInt(lateGraceMinutes) || 15,
+          monthly_paid_leave_accrual: parseFloat(monthlyLeave) || 2.0,
+          pf_enabled: pfEnabled,
+          esic_enabled: esicEnabled,
+          pt_enabled: ptEnabled,
+        });
+      }
 
       setSavedClientId(createdClientId);
       refreshWorkspace();
@@ -340,9 +374,73 @@ export const ClientOnboardWizard: React.FC = () => {
                 className="w-full px-3 py-2 bg-surface-container-low rounded-lg border border-surface-container-high focus:outline-none focus:border-primary text-xs"
               />
             </div>
+
+            {/* Client-Wise Service Modules Configuration */}
+            <div className="sm:col-span-2 pt-2 border-t border-surface-container-high space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-primary text-xs block">Enabled Service Modules for This Client</span>
+                  <span className="text-[11px] text-on-surface-variant">
+                    Consultancy-only clients can disable Attendance &amp; Payroll and activate right away without statutory setup.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModuleConfig({
+                      attendance_workforce: false,
+                      payroll: false,
+                      task_management: false,
+                      mom: false,
+                    })
+                  }
+                  className="px-2.5 py-1 rounded border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container text-[11px] font-semibold text-primary"
+                >
+                  Preset: Consultancy Context Only
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {CONFIGURABLE_MODULES.map(mod => {
+                  const enabled = moduleConfig[mod.id];
+                  const depBlocked = mod.id === 'payroll' && !moduleConfig.attendance_workforce;
+                  return (
+                    <label
+                      key={mod.id}
+                      className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                        enabled
+                          ? 'bg-primary/5 border-primary/40'
+                          : 'bg-surface-container-low border-surface-container-high opacity-80'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={() => handleToggleModule(mod.id)}
+                        className="mt-0.5 accent-primary"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-primary text-xs flex items-center gap-1.5">
+                          <span>{mod.name}</span>
+                          <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-surface-container text-on-surface-variant">
+                            {enabled ? 'Enabled' : 'Disabled'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-on-surface-variant leading-snug">{mod.description}</p>
+                        {depBlocked && (
+                          <p className="text-[10px] text-amber-700 font-semibold">
+                            Enabling Payroll automatically enables Attendance &amp; Workforce.
+                          </p>
+                        )}
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          <div className="pt-4 flex items-center justify-between">
+          <div className="pt-4 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               disabled={isSubmitting}

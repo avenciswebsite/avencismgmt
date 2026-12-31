@@ -57,6 +57,8 @@ function mapContextToUser(ctx: ResolvedUserContext): User {
     employeeId: ctx.employeeId || undefined,
     avatarUrl: ctx.employeeProfile?.avatar_url || undefined,
     mustChangePassword: Boolean(ctx.mustChangePassword),
+    isSystemOwner: Boolean(ctx.isSystemOwner),
+    isAvencisStaff: Boolean(ctx.isAvencisStaff) || ctx.role === 'super_admin',
   };
 }
 

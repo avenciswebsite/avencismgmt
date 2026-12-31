@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useModule } from '../../context/ModuleContext';
+import { AttendanceMasterPanel } from '../../components/attendance/AttendanceMasterPanel';
 import { employeeService, attendanceService, EmployeeRow, DailyAttendanceRow } from '../../services';
 import { 
   Building2, 
@@ -87,6 +89,13 @@ export const ClientOverview: React.FC = () => {
   const policy = clientPolicy;
   const primaryEntity = activeLegalEntity;
   const locations = activeLocations;
+  const { isConfigurableModuleEnabled } = useModule();
+
+  const hasAttendance = isConfigurableModuleEnabled(client.id, 'attendance_workforce');
+  const hasPayroll = isConfigurableModuleEnabled(client.id, 'payroll');
+  const hasTasks = isConfigurableModuleEnabled(client.id, 'task_management');
+  const hasMom = isConfigurableModuleEnabled(client.id, 'mom');
+  const currentPeriodLabel = new Date().toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 
   const presentToday = attendance.filter(a => a.status === 'PRESENT').length;
   const onLeaveToday = attendance.filter(a => a.status === 'PAID_LEAVE' || a.status === 'HALF_DAY').length;
@@ -187,28 +196,42 @@ export const ClientOverview: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={() => navigate('/workspace/employees/add')}
-            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-primary text-xs font-bold transition-colors border border-surface-container-high"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Add Employee</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {hasAttendance && (
+            <button
+              onClick={() => navigate('/workspace/employees/add')}
+              className="flex items-center space-x-1.5 px-3.5 py-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-primary text-xs font-bold transition-colors border border-surface-container-high"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add Employee</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => navigate('/workspace/payroll/run')}
-            className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-bold transition-all shadow-md"
-          >
-            <DollarSign className="w-4 h-4" />
-            <span>Run Monthly Payroll</span>
-          </button>
+          {hasPayroll && (
+            <button
+              onClick={() => navigate('/workspace/payroll/run')}
+              className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-bold transition-all shadow-md"
+            >
+              <DollarSign className="w-4 h-4" />
+              <span>Run Monthly Payroll</span>
+            </button>
+          )}
+
+          {hasMom && (
+            <button
+              onClick={() => navigate('/mom')}
+              className="flex items-center space-x-1.5 px-3.5 py-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-primary text-xs font-bold transition-colors border border-surface-container-high"
+            >
+              <span>Minutes of Meeting</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Policy Engine Compliance Alert */}
-      {!policy.isConfigured ? (
-        <div className="p-4 bg-error/10 border border-error/20 rounded-xl flex items-center justify-between">
+      {/* Policy Engine Compliance Alert (Shown when Payroll/Attendance enabled) */}
+      {(hasPayroll || hasAttendance) && !policy.isConfigured ? (
+        <div className="p-4 bg-error/10 border border-error/20 rounded-xl flex items-center justify-between gap-3">
           <div className="flex items-center space-x-3">
             <AlertTriangle className="w-5 h-5 text-error shrink-0" />
             <div>
@@ -225,7 +248,7 @@ export const ClientOverview: React.FC = () => {
             Configure Policies
           </button>
         </div>
-      ) : (
+      ) : (hasPayroll || hasAttendance) ? (
         <div className="p-3 bg-surface-container-lowest border border-surface-container-high rounded-xl flex flex-wrap items-center justify-between text-xs gap-2">
           <div className="flex items-center space-x-2 text-success font-bold">
             <CheckCircle2 className="w-4 h-4" />
@@ -244,12 +267,16 @@ export const ClientOverview: React.FC = () => {
             <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
               Monthly Leave: <strong>{policy.monthlyPaidLeaveAccrual}d</strong>
             </span>
-            <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
-              PF: <strong>{policy.pfEnabled ? 'Enabled' : 'Disabled'}</strong>
-            </span>
-            <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
-              ESIC: <strong>{policy.esicEnabled ? 'Enabled' : 'Disabled'}</strong>
-            </span>
+            {hasPayroll && (
+              <>
+                <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
+                  PF: <strong>{policy.pfEnabled ? 'Enabled' : 'Disabled'}</strong>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
+                  ESIC: <strong>{policy.esicEnabled ? 'Enabled' : 'Disabled'}</strong>
+                </span>
+              </>
+            )}
           </div>
           <button
             onClick={() => navigate('/workspace/policies')}
@@ -258,9 +285,26 @@ export const ClientOverview: React.FC = () => {
             Edit Settings
           </button>
         </div>
+      ) : (
+        <div className="p-4 bg-surface-container-lowest border border-surface-container-high rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-primary font-semibold">
+            <Building2 className="w-4 h-4 text-accent" />
+            <span>
+              Consultancy Client Workspace — Active modules:{' '}
+              {[hasTasks && 'Tasks', hasMom && 'MOM'].filter(Boolean).join(', ') || 'Avencis Internal Context Only'}
+            </span>
+          </div>
+          <button
+            onClick={() => navigate('/workspace/policies')}
+            className="text-accent font-bold hover:underline"
+          >
+            Configure Modules
+          </button>
+        </div>
       )}
 
       {/* Operational KPI Grid */}
+      {hasAttendance && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-surface-container-lowest p-5 rounded-xl border border-surface-container-high shadow-card">
           <div className="flex items-center justify-between text-on-surface-variant text-xs font-bold uppercase">
@@ -303,19 +347,26 @@ export const ClientOverview: React.FC = () => {
 
         <div className="bg-surface-container-lowest p-5 rounded-xl border border-surface-container-high shadow-card">
           <div className="flex items-center justify-between text-on-surface-variant text-xs font-bold uppercase">
-            <span>Next Payroll</span>
+            <span>Active Pay Period</span>
             <DollarSign className="w-4 h-4 text-warning" />
           </div>
           <div className="text-3xl font-serif font-bold text-primary mt-2">
-            Nov 2026
+            {currentPeriodLabel}
           </div>
           <div className="text-[11px] text-accent font-semibold mt-1">
-            Period Open for Tracking
+            {hasPayroll ? 'Period Open for Tracking' : 'Attendance Only (Payroll Off)'}
           </div>
         </div>
       </div>
+      )}
+
+      {/* Milestone 3: Monthly Attendance Master Panel directly on Client Dashboard */}
+      {hasAttendance && client.id && (
+        <AttendanceMasterPanel clientId={client.id} clientName={client.name} />
+      )}
 
       {/* Two Column Layout: Employees Quick List & Location Presence */}
+      {hasAttendance && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left (2 cols): Deployed Employees */}
         <div className="lg:col-span-2 bg-surface-container-lowest rounded-xl border border-surface-container-high p-5 shadow-card space-y-4">
@@ -431,6 +482,7 @@ export const ClientOverview: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

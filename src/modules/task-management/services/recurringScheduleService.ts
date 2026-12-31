@@ -52,6 +52,8 @@ function isOnline(): boolean {
 
 export interface CreateRecurringSchedulePayload {
   clientId: string;
+  contextType?: 'personal' | 'avencis' | 'client';
+  assigneeUserId?: string | null;
   title: string;
   description?: string;
   assignmentScope: AssignmentScope;
@@ -90,6 +92,8 @@ export function mapRecurrenceRuleRow(r: any): TaskRecurrenceRule {
   return {
     id: r.id,
     clientId: r.client_id,
+    contextType: r.context_type || (r.visibility === 'private_personal' ? 'personal' : 'client'),
+    assigneeUserId: r.assignee_user_id || null,
     sourceTaskId: r.source_task_id || null,
     title: r.title || 'Recurring Responsibility',
     description: r.description || '',
@@ -494,6 +498,8 @@ export const recurringScheduleService = {
     const newRule: TaskRecurrenceRule = {
       id,
       clientId: payload.clientId,
+      contextType: payload.contextType || (payload.assignmentScope === 'personal' ? 'personal' : 'client'),
+      assigneeUserId: payload.assigneeUserId || null,
       title: payload.title.trim(),
       description: payload.description || '',
       assignmentScope: payload.assignmentScope,
@@ -551,6 +557,8 @@ export const recurringScheduleService = {
         .insert({
           id,
           client_id: newRule.clientId,
+          context_type: newRule.contextType || 'client',
+          assignee_user_id: newRule.assigneeUserId || null,
           title: newRule.title,
           description: newRule.description || null,
           assignment_scope: newRule.assignmentScope,

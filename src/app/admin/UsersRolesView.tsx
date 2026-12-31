@@ -51,8 +51,9 @@ export const UsersRolesView: React.FC = () => {
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Super Admin Permanent Wipe State
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  // System Owner Permanent Wipe State (strictly reserved for System Owners, not operational Avencis staff)
+  const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
+  const isSystemOwner = Boolean(currentUser?.isSystemOwner);
   const [wipeTarget, setWipeTarget] = useState<PermanentWipeTarget | null>(null);
   const [wipeSuccessMsg, setWipeSuccessMsg] = useState<string | null>(null);
 
@@ -366,7 +367,7 @@ export const UsersRolesView: React.FC = () => {
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span className="hidden sm:inline">Password Configured</span>
                           </span>
-                          {isSuperAdmin && !isCurrentActive && (
+                          {isSystemOwner && !isCurrentActive && (
                             <button
                               type="button"
                               onClick={() =>
@@ -378,7 +379,7 @@ export const UsersRolesView: React.FC = () => {
                                   subtitle: `${u.role.replace('_', ' ').toUpperCase()}${client ? ` • ${client.name}` : ''}`,
                                 })
                               }
-                              title="Super Admin: Permanently Wipe User & All History"
+                              title="System Owner Only: Permanently Wipe User & All History"
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 hover:border-red-600 transition-colors text-[11px] font-bold cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

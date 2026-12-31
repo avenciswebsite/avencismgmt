@@ -40,6 +40,8 @@ export interface ResolvedUserContext {
   employeeProfile?: EmployeeRow | null;
   isActive: boolean;
   mustChangePassword?: boolean;
+  isSystemOwner?: boolean;
+  isAvencisStaff?: boolean;
 }
 
 /**
@@ -463,6 +465,8 @@ export const authService = {
         employeeId: u.employeeId || null,
         isActive: true,
         mustChangePassword: Boolean(u.mustChangePassword),
+        isSystemOwner: u.role === 'super_admin',
+        isAvencisStaff: u.role === 'super_admin',
       });
     }
 
@@ -500,6 +504,8 @@ export const authService = {
         employeeProfile,
         isActive: profile.is_active,
         mustChangePassword: Boolean((profile as any).must_change_password),
+        isSystemOwner: Boolean((profile as any).is_system_owner),
+        isAvencisStaff: Boolean((profile as any).is_avencis_staff) || profile.role === 'super_admin',
       });
     } catch (err) {
       return errorResponse(handleSupabaseError(err, 'authService.resolveUserContext'));
