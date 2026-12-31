@@ -64,6 +64,7 @@ export const RecurringTodosPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<RecurringTab>('daily');
   const [searchTerm, setSearchTerm] = useState('');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [assigneeFilter, setAssigneeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'pending' | 'completed' | 'missed'>('ALL');
@@ -380,8 +381,8 @@ export const RecurringTodosPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-3.5 h-3.5 text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -392,45 +393,61 @@ export const RecurringTodosPage: React.FC = () => {
             />
           </div>
 
-          <select
-            value={deptFilter}
-            onChange={e => setDeptFilter(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-outline-variant/50 text-xs bg-white"
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters(prev => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+              showMoreFilters || deptFilter !== 'ALL' || assigneeFilter !== 'ALL' || statusFilter !== 'ALL'
+                ? 'border-accent/40 bg-accent/10 text-accent'
+                : 'border-outline-variant/50 bg-surface-container-lowest text-on-surface-variant hover:text-primary'
+            }`}
           >
-            <option value="ALL">All Departments</option>
-            {departments.map(d => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
+            <span>More Filters</span>
+          </button>
+        </div>
 
-          <select
-            value={assigneeFilter}
-            onChange={e => setAssigneeFilter(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-outline-variant/50 text-xs bg-white"
-          >
-            <option value="ALL">All Employees</option>
-            {employees
-              .filter(e => e.status === 'ACTIVE')
-              .map(e => (
-                <option key={e.id} value={e.id}>
-                  {e.first_name} {e.last_name}
+        {showMoreFilters && (
+          <div className="pt-2 border-t border-surface-container-high grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select
+              value={deptFilter}
+              onChange={e => setDeptFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-outline-variant/50 text-xs bg-white"
+            >
+              <option value="ALL">All Departments</option>
+              {departments.map(d => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
                 </option>
               ))}
-          </select>
+            </select>
 
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value as any)}
-            className="px-2.5 py-1.5 rounded-lg border border-outline-variant/50 text-xs bg-white"
-          >
-            <option value="ALL">All Period Statuses</option>
-            <option value="pending">Pending Current Occurrence</option>
-            <option value="completed">Completed Current Period</option>
-            <option value="missed">Missed / Overdue</option>
-          </select>
-        </div>
+            <select
+              value={assigneeFilter}
+              onChange={e => setAssigneeFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-outline-variant/50 text-xs bg-white"
+            >
+              <option value="ALL">All Employees</option>
+              {employees
+                .filter(e => e.status === 'ACTIVE')
+                .map(e => (
+                  <option key={e.id} value={e.id}>
+                    {e.first_name} {e.last_name}
+                  </option>
+                ))}
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 rounded-lg border border-outline-variant/50 text-xs bg-white"
+            >
+              <option value="ALL">All Period Statuses</option>
+              <option value="pending">Pending Current Occurrence</option>
+              <option value="completed">Completed Current Period</option>
+              <option value="missed">Missed / Overdue</option>
+            </select>
+          </div>
+        )}
       </div>
 
       {/* Empty State */}

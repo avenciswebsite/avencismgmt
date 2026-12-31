@@ -133,6 +133,12 @@ const STATUS_META: Record<MatrixCellStatus, StatusMeta> = {
     cellClass: 'bg-surface-container-lowest text-outline border-outline-variant/20 cursor-not-allowed',
     badgeClass: 'bg-surface-container text-outline border-outline-variant/20',
   },
+  AFTER_EXIT: {
+    code: '—',
+    label: 'After Last Working Day',
+    cellClass: 'bg-surface-container-lowest text-outline border-outline-variant/20 cursor-not-allowed',
+    badgeClass: 'bg-surface-container text-outline border-outline-variant/20',
+  },
   FUTURE: {
     code: '',
     label: 'Upcoming Day',
@@ -294,7 +300,7 @@ export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ cl
   }, [filteredRows]);
 
   const openCellEditor = (row: MatrixEmployeeRow, cell: MatrixCell, isFuture: boolean) => {
-    if (cell.status === 'BEFORE_JOINING') return;
+    if (cell.status === 'BEFORE_JOINING' || cell.status === 'AFTER_EXIT') return;
     setSelectedCell({ row, cell, isFuture });
     const initialTarget: MatrixCorrectionTargetStatus =
       cell.rawStatus && EDITABLE_STATUS_OPTIONS.some(o => o.value === cell.rawStatus)
@@ -643,11 +649,11 @@ export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ cl
 
       {/* Responsive Matrix Grid */}
       {!isLoading && !errorMsg && matrix && filteredRows.length > 0 && (
-        <div className="overflow-x-auto max-w-full relative">
+        <div className="overflow-auto max-w-full max-h-[65vh] relative">
           <table className="w-full border-collapse text-left">
-            <thead>
-              <tr className="bg-surface-container-low border-b border-outline-variant/30 text-[10px] text-on-surface-variant">
-                <th className="sticky left-0 z-20 bg-surface-container-low px-3 py-2.5 font-bold text-primary border-r border-outline-variant/30 min-w-[165px] sm:min-w-[210px] shadow-[2px_0_4px_rgba(0,0,0,0.03)]">
+            <thead className="sticky top-0 z-20">
+              <tr className="bg-surface-container-low border-b border-outline-variant/30 text-[10px] text-on-surface-variant shadow-[0_2px_4px_rgba(0,0,0,0.03)]">
+                <th className="sticky left-0 top-0 z-30 bg-surface-container-low px-3 py-2.5 font-bold text-primary border-r border-outline-variant/30 min-w-[165px] sm:min-w-[210px] shadow-[2px_0_4px_rgba(0,0,0,0.03)]">
                   Employee
                 </th>
                 {matrix.days.map(day => (
@@ -713,7 +719,7 @@ export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ cl
                         <button
                           type="button"
                           onClick={() => openCellEditor(row, cell, day.isFuture)}
-                          disabled={cell.status === 'BEFORE_JOINING'}
+                          disabled={cell.status === 'BEFORE_JOINING' || cell.status === 'AFTER_EXIT'}
                           title={tooltip}
                           aria-label={tooltip}
                           className={`w-8 h-8 sm:w-7 sm:h-7 mx-auto rounded border text-[10px] font-bold flex items-center justify-center relative transition-colors ${meta.cellClass}`}

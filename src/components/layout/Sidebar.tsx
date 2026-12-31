@@ -150,62 +150,70 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-          <NavLink
-            to="/portal"
-            end
-            onClick={onCloseMobile}
-            className={() => getNavItemClasses(isPortalHome)}
-          >
-            <Home className={getIconClasses(isPortalHome)} />
-            <span>Employee Home</span>
-          </NavLink>
+          {hasAttendance && (
+            <>
+              <NavLink
+                to="/portal"
+                end
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(isPortalHome)}
+              >
+                <Home className={getIconClasses(isPortalHome)} />
+                <span>Employee Home</span>
+              </NavLink>
 
-          <NavLink
-            to="/portal/punch"
-            onClick={onCloseMobile}
-            className={() => getNavItemClasses(isPortalPunch)}
-          >
-            <Clock className={getIconClasses(isPortalPunch)} />
-            <span>Attendance & Punch</span>
-          </NavLink>
+              <NavLink
+                to="/portal/punch"
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(isPortalPunch)}
+              >
+                <Clock className={getIconClasses(isPortalPunch)} />
+                <span>Attendance & Punch</span>
+              </NavLink>
 
-          <NavLink
-            to="/portal/leave"
-            onClick={onCloseMobile}
-            className={() => getNavItemClasses(isPortalLeave)}
-          >
-            <FileText className={getIconClasses(isPortalLeave)} />
-            <span>Leave Requests & Balances</span>
-          </NavLink>
+              <NavLink
+                to="/portal/leave"
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(isPortalLeave)}
+              >
+                <FileText className={getIconClasses(isPortalLeave)} />
+                <span>Leave Requests & Balances</span>
+              </NavLink>
 
-          <NavLink
-            to="/portal/regularisations"
-            onClick={onCloseMobile}
-            className={() => getNavItemClasses(isPortalRegularisation)}
-          >
-            <ShieldCheck className={getIconClasses(isPortalRegularisation)} />
-            <span>Regularisations</span>
-          </NavLink>
+              <NavLink
+                to="/portal/regularisations"
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(isPortalRegularisation)}
+              >
+                <ShieldCheck className={getIconClasses(isPortalRegularisation)} />
+                <span>Regularisations</span>
+              </NavLink>
+            </>
+          )}
 
-          <NavLink
-            to="/portal/payslips"
-            end
-            onClick={onCloseMobile}
-            className={() => getNavItemClasses(isPortalPayslips)}
-          >
-            <Receipt className={getIconClasses(isPortalPayslips)} />
-            <span>My Payslips</span>
-          </NavLink>
+          {hasPayroll && (
+            <NavLink
+              to="/portal/payslips"
+              end
+              onClick={onCloseMobile}
+              className={() => getNavItemClasses(isPortalPayslips)}
+            >
+              <Receipt className={getIconClasses(isPortalPayslips)} />
+              <span>My Payslips</span>
+            </NavLink>
+          )}
 
-          <NavLink
-            to="/portal/policies"
-            end
-            onClick={onCloseMobile}
-            className={() => getNavItemClasses(isPortalPolicies)}
-          >
-            <Sliders className={getIconClasses(isPortalPolicies)} />
-            <span>Company Policies</span>
-          </NavLink>
+          {hasAttendance && (
+            <NavLink
+              to="/portal/policies"
+              end
+              onClick={onCloseMobile}
+              className={() => getNavItemClasses(isPortalPolicies)}
+            >
+              <Sliders className={getIconClasses(isPortalPolicies)} />
+              <span>Company Policies</span>
+            </NavLink>
+          )}
         </nav>
 
         {availableModules.some(m => m.id === 'task_performance') && (

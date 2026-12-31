@@ -56,6 +56,7 @@ export const EmployeeDirectory: React.FC = () => {
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [selectedDept, setSelectedDept] = useState('ALL');
   const [selectedLoc, setSelectedLoc] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
@@ -281,62 +282,93 @@ export const EmployeeDirectory: React.FC = () => {
       )}
 
       {/* Filter and Search Bar */}
-      <div className="bg-surface-container-lowest p-4 rounded-xl border border-surface-container-high shadow-card flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
-        <div className="relative w-full md:w-80">
-          <Search className="w-3.5 h-3.5 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder="Search by name, ID code, designation..."
-            className="w-full pl-9 pr-3 py-2 bg-surface-container-low rounded-lg border border-transparent focus:border-primary/20 focus:bg-white focus:outline-none"
-          />
+      <div className="bg-surface-container-lowest p-4 rounded-xl border border-surface-container-high shadow-card space-y-3 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative w-full sm:w-80">
+            <Search className="w-3.5 h-3.5 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+              placeholder="Search by name, ID code, designation..."
+              className="w-full pl-9 pr-3 py-2 bg-surface-container-low rounded-lg border border-transparent focus:border-primary/20 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters(prev => !prev)}
+            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border font-semibold text-xs transition-colors shrink-0 ${
+              showMoreFilters || selectedDept !== 'ALL' || selectedLoc !== 'ALL' || selectedStatus !== 'ALL'
+                ? 'border-accent/40 bg-accent/10 text-accent'
+                : 'border-surface-container-high bg-surface-container-low text-on-surface-variant hover:text-primary'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>More Filters</span>
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <div className="flex items-center space-x-2">
-            <span className="text-on-surface-variant font-medium">Department:</span>
-            <select
-              value={selectedDept}
-              onChange={e => setSelectedDept(e.target.value)}
-              className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
-            >
-              <option value="ALL">All Departments ({departments.length})</option>
-              {departments.map(d => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </div>
+        {showMoreFilters && (
+          <div className="pt-3 border-t border-surface-container-high flex flex-wrap items-center gap-3 w-full">
+            <div className="flex items-center space-x-2">
+              <span className="text-on-surface-variant font-medium">Department:</span>
+              <select
+                value={selectedDept}
+                onChange={e => setSelectedDept(e.target.value)}
+                className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
+              >
+                <option value="ALL">All Departments ({departments.length})</option>
+                {departments.map(d => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
 
-          <div className="flex items-center space-x-2">
-            <span className="text-on-surface-variant font-medium">Work Site:</span>
-            <select
-              value={selectedLoc}
-              onChange={e => setSelectedLoc(e.target.value)}
-              className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
-            >
-              <option value="ALL">All Locations ({locations.length})</option>
-              {locations.map(l => (
-                <option key={l.id} value={l.id}>{l.name}</option>
-              ))}
-            </select>
-          </div>
+            <div className="flex items-center space-x-2">
+              <span className="text-on-surface-variant font-medium">Work Site:</span>
+              <select
+                value={selectedLoc}
+                onChange={e => setSelectedLoc(e.target.value)}
+                className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
+              >
+                <option value="ALL">All Locations ({locations.length})</option>
+                {locations.map(l => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </div>
 
-          <div className="flex items-center space-x-2">
-            <span className="text-on-surface-variant font-medium">Status:</span>
-            <select
-              value={selectedStatus}
-              onChange={e => setSelectedStatus(e.target.value)}
-              className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="ON_NOTICE">On Notice</option>
-              <option value="SUSPENDED">Suspended</option>
-              <option value="TERMINATED">Terminated</option>
-            </select>
+            <div className="flex items-center space-x-2">
+              <span className="text-on-surface-variant font-medium">Status:</span>
+              <select
+                value={selectedStatus}
+                onChange={e => setSelectedStatus(e.target.value)}
+                className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="ON_NOTICE">On Notice</option>
+                <option value="SUSPENDED">Suspended</option>
+                <option value="TERMINATED">Terminated</option>
+              </select>
+            </div>
+
+            {(selectedDept !== 'ALL' || selectedLoc !== 'ALL' || selectedStatus !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDept('ALL');
+                  setSelectedLoc('ALL');
+                  setSelectedStatus('ALL');
+                }}
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                Reset
+              </button>
+            )}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Employee Master Table */}

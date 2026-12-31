@@ -256,7 +256,7 @@ export const ClientOverview: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
             <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
-              Divisor: <strong>{policy.salaryDivisor} Days</strong>
+              Divisor: <strong>{policy.salaryDivisor === 'calendar_days' ? 'Calendar Days' : `${policy.salaryDivisor} Days`}</strong>
             </span>
             <span className="px-2 py-0.5 rounded bg-surface-container-low border border-surface-container-high">
               OT: <strong>{policy.overtimeMethod === 'multiplier' ? `${policy.overtimeRate}x` : policy.overtimeMethod}</strong>

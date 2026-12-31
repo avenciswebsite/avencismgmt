@@ -31,13 +31,26 @@ interface DisplayEmployee {
 export const ReportsAnalyticsView: React.FC = () => {
   const { clients, currentClient } = useWorkspace();
 
+  const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
   const [selectedReport, setSelectedReport] = useState<string>('muster');
   const [selectedClient, setSelectedClient] = useState<string>(currentClient?.id || clients[0]?.id || '');
-  const [selectedMonth, setSelectedMonth] = useState<number>(10);
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
+  const [selectedMonth, setSelectedMonth] = useState<number>(nowIst.getUTCMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState<number>(nowIst.getUTCFullYear());
   const [isGenerated, setIsGenerated] = useState<boolean>(true);
   const [employees, setEmployees] = useState<DisplayEmployee[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  const periodOptions = Array.from({ length: 12 }, (_, idx) => {
+    const dt = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth() - idx, 1));
+    const m = dt.getUTCMonth() + 1;
+    const y = dt.getUTCFullYear();
+    return {
+      value: `${y}-${m}`,
+      month: m,
+      year: y,
+      label: dt.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    };
+  });
 
   const reportTypes = [
     { id: 'muster', name: 'Monthly Attendance Muster (Form II)', desc: 'Daily punch status, paid days, loss of pay for compliance' },
@@ -182,13 +195,17 @@ export const ReportsAnalyticsView: React.FC = () => {
         <div>
           <label className="block text-on-surface-variant font-medium mb-1">Period Cycle</label>
           <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(Number(e.target.value))}
+            value={`${selectedYear}-${selectedMonth}`}
+            onChange={(e) => {
+              const [y, m] = e.target.value.split('-').map(Number);
+              setSelectedYear(y);
+              setSelectedMonth(m);
+            }}
             className="w-full p-2 bg-surface-container-low rounded border border-outline-variant/30 text-on-surface"
           >
-            <option value={10}>October 2026</option>
-            <option value={11}>November 2026</option>
-            <option value={9}>September 2026</option>
+            {periodOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
           </select>
         </div>
 

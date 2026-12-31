@@ -336,12 +336,13 @@ export const AddEmployeeWizard: React.FC = () => {
       }
 
       // 4. Auto-provision Employee Self-Service Login (email + phone number as temporary first-login password)
+      const isAvencisInternalOrg = Boolean(activeClient?.isInternal || activeClient?.code === 'AVENCIS');
       const initialPassword = derivedPhonePassword;
       const loginRes = await authService.provisionUserAccount({
         email: createdEmp.email,
         password: initialPassword,
         fullName: `${createdEmp.first_name} ${createdEmp.last_name}`.trim(),
-        role: 'employee',
+        role: isAvencisInternalOrg ? 'super_admin' : 'employee',
         clientId: effectiveClientId,
         employeeId: createdEmp.id,
         mustChangePassword: true,

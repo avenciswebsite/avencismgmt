@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 import { ModuleProvider, useModule } from './context/ModuleContext';
@@ -82,11 +82,12 @@ const ModuleGuard: React.FC<{
   children: React.ReactNode;
 }> = ({ moduleId, allowSuperAdminBypass = false, children }) => {
   const { user } = useAuth();
+  const { clientId: routeClientId } = useParams<{ clientId?: string }>();
   const { isConfigurableModuleEnabled } = useModule();
   if (!user) return <Navigate to="/login" replace />;
   const isSuperAdmin = user.role === 'super_admin' || Boolean(user.isAvencisStaff);
   if (isSuperAdmin && allowSuperAdminBypass) return <>{children}</>;
-  const targetClientId = user.clientId;
+  const targetClientId = routeClientId || user.clientId;
   if (!isSuperAdmin && targetClientId && !isConfigurableModuleEnabled(targetClientId, moduleId)) {
     return (
       <div className="max-w-lg mx-auto mt-12 p-8 bg-surface-container-lowest rounded-xl border border-outline-variant/40 text-center space-y-2">
@@ -181,7 +182,7 @@ export const App: React.FC = () => {
                 <Route path="/workspace/:clientId/payroll/payslips" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayslipManagement /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/leaves" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/leave" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
-                <Route path="/workspace/:clientId/reports" element={<ReportsAnalyticsView />} />
+                <Route path="/workspace/:clientId/reports" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><ReportsAnalyticsView /></ModuleGuard>} />
                 <Route path="/workspace/employees" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeDirectory /></ModuleGuard>} />
                 <Route path="/workspace/employees/add" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AddEmployeeWizard /></ModuleGuard>} />
                 <Route path="/workspace/employees/:employeeId" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeProfileView /></ModuleGuard>} />
@@ -195,7 +196,7 @@ export const App: React.FC = () => {
                 <Route path="/workspace/payroll/payslips" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayslipManagement /></ModuleGuard>} />
                 <Route path="/workspace/payslips/view/:employeeId" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><OfficialPayslipView /></ModuleGuard>} />
                 <Route path="/workspace/policies" element={<ClientPolicySettings />} />
-                <Route path="/workspace/reports" element={<ReportsAnalyticsView />} />
+                <Route path="/workspace/reports" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><ReportsAnalyticsView /></ModuleGuard>} />
 
                 {/* Employee Portal Routes */}
                 <Route path="/portal" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="punch" /></ModuleGuard>} />

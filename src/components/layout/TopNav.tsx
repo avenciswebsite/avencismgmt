@@ -54,6 +54,7 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
     resolvedCompanyName,
     openQuickAdd,
     setCommandPaletteOpen,
+    isConfigurableModuleEnabled,
   } = useModule();
   const { notifications, markNotificationRead } = useTaskData();
   const navigate = useNavigate();
@@ -64,7 +65,7 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
   const isTaskModule = activeModule === 'task_performance';
   const effectiveClientId = activeClientId || currentUser?.clientId || '';
 
@@ -80,6 +81,10 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
 
   const loadWfmNotifications = useCallback(async () => {
     if (!currentUser || !effectiveClientId) {
+      setWfmNotifications([]);
+      return;
+    }
+    if (!isSuperAdmin && !isConfigurableModuleEnabled(effectiveClientId, 'attendance_workforce')) {
       setWfmNotifications([]);
       return;
     }
@@ -201,7 +206,7 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
 
     items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     setWfmNotifications(items);
-  }, [currentUser, effectiveClientId, dismissedWfmIds]);
+  }, [currentUser, effectiveClientId, dismissedWfmIds, isSuperAdmin, isConfigurableModuleEnabled]);
 
   useEffect(() => {
     loadWfmNotifications();

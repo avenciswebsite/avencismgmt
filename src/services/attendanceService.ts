@@ -988,6 +988,7 @@ export const attendanceService = {
           department_id: e.departmentId,
           employment_arrangement: e.employmentType === 'CONTRACT' ? 'DIRECT_CONTRACT' : 'DIRECT_PERMANENT',
           joining_date: e.joiningDate,
+          last_working_day: (e as any).lastWorkingDay || null,
           status: e.status || 'ACTIVE',
         }));
         records = store.getAttendanceRecords(clientId).filter(r => r.date >= startStr && r.date <= endStr).map(r => ({
@@ -1009,7 +1010,7 @@ export const attendanceService = {
         const [empRes, recRes, leaveRes, corrRes, holRes, polRes, deptRes, payRes] = await Promise.all([
           supabase
             .from('employees')
-            .select('id, client_id, employee_code, first_name, last_name, designation, department_id, employment_arrangement, joining_date, status')
+            .select('id, client_id, employee_code, first_name, last_name, designation, department_id, employment_arrangement, joining_date, last_working_day, status')
             .eq('client_id', clientId)
             .order('employee_code', { ascending: true }),
           supabase
@@ -1139,11 +1140,17 @@ export const attendanceService = {
           );
 
           const isBeforeJoining = Boolean(emp.joining_date && day.date < emp.joining_date);
+          const isAfterExit = Boolean(
+            (emp.last_working_day && day.date > emp.last_working_day) ||
+            (emp.status === 'TERMINATED' && !emp.last_working_day && day.date > istToday)
+          );
           let status: MatrixCellStatus = 'UNMARKED';
           let missingPunch = false;
 
           if (isBeforeJoining) {
             status = 'BEFORE_JOINING';
+          } else if (isAfterExit) {
+            status = 'AFTER_EXIT';
           } else if (rec) {
             if (rec.status === 'WORK_FROM_HOME' || (rec.status === 'PRESENT' && rec.location_name === 'Work From Home')) {
               status = 'WORK_FROM_HOME';
@@ -1344,6 +1351,7 @@ export type MatrixCellStatus =
   | 'MISSING_PUNCH'
   | 'UNMARKED'
   | 'BEFORE_JOINING'
+  | 'AFTER_EXIT'
   | 'FUTURE';
 
 export interface MatrixDayHeader {

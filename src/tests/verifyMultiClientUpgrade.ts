@@ -13,6 +13,7 @@ import { store } from '../data/store';
 import { taskStore } from '../modules/task-management/stores/taskStore';
 import { policyService } from '../services/policyService';
 import { attendanceService } from '../services/attendanceService';
+import { aggregateMonthlyAttendance } from '../services/payrollCalculationHelper';
 import { momService } from '../services/momService';
 import { taskService } from '../modules/task-management/services/taskService';
 import { recurringScheduleService } from '../modules/task-management/services/recurringScheduleService';
@@ -243,6 +244,47 @@ export async function runMultiClientUpgradeTests() {
     '2026-12-21'
   );
   assert(recSumang.success && recSumang.data?.rule.contextType === 'client', 'Cross-client recurring schedule works');
+
+  // Verify WORK_FROM_HOME pays 1.0 full day in payroll calculation helper
+  const wfhPayroll = aggregateMonthlyAttendance(
+    [
+      {
+        id: 'att-wfh-1',
+        clientId: sampleClient.id,
+        employeeId: 'emp-test-1',
+        date: '2026-12-01',
+        status: 'WORK_FROM_HOME',
+        isRegularised: true,
+        locationName: 'Work From Home',
+      } as any,
+      {
+        id: 'att-pres-2',
+        clientId: sampleClient.id,
+        employeeId: 'emp-test-1',
+        date: '2026-12-02',
+        status: 'PRESENT',
+        isRegularised: false,
+      } as any,
+    ],
+    12,
+    2026
+  );
+  assert(wfhPayroll.paidDays === 2 && wfhPayroll.unpaidDays === 0, 'WORK_FROM_HOME counts as 1.0 paid day');
+
+  // Verify lastWorkingDay prevents post-exit absence marking in matrix
+  const exitEmp = store.getEmployees(sampleClient.id)[0];
+  if (exitEmp) {
+    (exitEmp as any).lastWorkingDay = '2026-02-10';
+    const postExitMatrix = await attendanceService.getMonthlyAttendanceMatrix(
+      sampleClient.id,
+      2026,
+      2,
+      { role: 'super_admin', clientId: sampleClient.id }
+    );
+    const row = postExitMatrix.data?.rows.find(r => r.employeeId === exitEmp.id);
+    assert(row?.cells['2026-02-15']?.status === 'AFTER_EXIT', 'Dates after lastWorkingDay render as AFTER_EXIT instead of absent');
+    delete (exitEmp as any).lastWorkingDay;
+  }
 
   console.log('ALL_MULTI_CLIENT_UPGRADE_TESTS_PASSED');
 }

@@ -48,6 +48,7 @@ export const LeaveManagement: React.FC = () => {
 
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
@@ -295,43 +296,73 @@ export const LeaveManagement: React.FC = () => {
       )}
 
       {/* Search and Filters Bar */}
-      <div className="bg-surface-container-lowest p-3.5 rounded-xl border border-surface-container-high flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2 flex-1 min-w-[200px] max-w-md bg-surface-container-low px-3 py-1.5 rounded-lg border border-outline-variant/30">
-          <Search className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-          <input
-            type="text"
-            placeholder="Search employee name or reason..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-transparent text-xs text-on-surface focus:outline-none"
-          />
+      <div className="bg-surface-container-lowest p-3.5 rounded-xl border border-surface-container-high space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-1 min-w-[200px] max-w-md bg-surface-container-low px-3 py-1.5 rounded-lg border border-outline-variant/30">
+            <Search className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+            <input
+              type="text"
+              placeholder="Search employee name or reason..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-transparent text-xs text-on-surface focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters(prev => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+              showMoreFilters || typeFilter !== 'ALL' || statusFilter !== 'ALL'
+                ? 'border-accent/40 bg-accent/10 text-accent'
+                : 'border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:text-primary'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>More Filters</span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface text-xs focus:outline-primary"
-          >
-            <option value="ALL">All Categories</option>
-            <option value="PL">Privilege Leave (PL)</option>
-            <option value="CL">Casual Leave (CL)</option>
-            <option value="SL">Sick Leave (SL)</option>
-            <option value="LWP">Leave Without Pay (LWP)</option>
-          </select>
+        {showMoreFilters && (
+          <div className="pt-2.5 border-t border-surface-container-high flex flex-wrap items-center gap-2.5">
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface text-xs focus:outline-primary"
+            >
+              <option value="ALL">All Categories</option>
+              <option value="PL">Privilege Leave (PL)</option>
+              <option value="CL">Casual Leave (CL)</option>
+              <option value="SL">Sick Leave (SL)</option>
+              <option value="LWP">Leave Without Pay (LWP)</option>
+            </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface text-xs focus:outline-primary"
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="PENDING">Pending Approval</option>
-            <option value="APPROVED">Approved</option>
-            <option value="REJECTED">Rejected</option>
-            <option value="CANCELLED">Cancelled</option>
-          </select>
-        </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-2.5 py-1.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface text-xs focus:outline-primary"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="PENDING">Pending Approval</option>
+              <option value="APPROVED">Approved</option>
+              <option value="REJECTED">Rejected</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+
+            {(typeFilter !== 'ALL' || statusFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTypeFilter('ALL');
+                  setStatusFilter('ALL');
+                }}
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Pending Leave Applications Queue */}

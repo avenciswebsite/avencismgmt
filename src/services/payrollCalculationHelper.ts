@@ -127,6 +127,7 @@ export function aggregateMonthlyAttendance(
   monthRecords.forEach(r => {
     switch (r.status) {
       case 'PRESENT':
+      case 'WORK_FROM_HOME':
         presentCount++;
         break;
       case 'ON_DUTY':

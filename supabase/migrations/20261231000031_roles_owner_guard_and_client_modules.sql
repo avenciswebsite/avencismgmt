@@ -188,3 +188,121 @@ END;
 $$;
 REVOKE EXECUTE ON FUNCTION public.set_client_module_subscriptions_atomic(UUID, JSONB, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_client_module_subscriptions_atomic(UUID, JSONB, TEXT) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.guard_user_profile_privilege_escalation()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'auth', 'pg_temp'
+AS $function$
+DECLARE
+    v_caller_role TEXT;
+    v_caller_client_id UUID;
+    v_caller_uid UUID;
+    v_is_owner BOOLEAN;
+    v_is_verified_avencis_emp BOOLEAN := FALSE;
+BEGIN
+    v_caller_uid := auth.uid();
+    IF v_caller_uid IS NULL THEN
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+
+    v_caller_role := public.get_user_role();
+    v_caller_client_id := public.get_user_client_id();
+    v_is_owner := public.is_system_owner();
+
+    IF TG_OP IN ('INSERT', 'UPDATE') AND NEW.employee_id IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM public.employees e
+            JOIN public.clients c ON c.id = e.client_id
+            WHERE e.id = NEW.employee_id AND c.is_internal = TRUE AND e.status = 'ACTIVE'
+        ) INTO v_is_verified_avencis_emp;
+    END IF;
+
+    IF v_is_owner THEN
+        IF TG_OP = 'DELETE' AND OLD.id = v_caller_uid THEN
+            RAISE EXCEPTION 'System owners cannot delete their own profile.' USING ERRCODE = '42501';
+        END IF;
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+
+    IF TG_OP = 'INSERT' AND NEW.is_system_owner = TRUE THEN
+        RAISE EXCEPTION 'Only a System Owner can create system owner accounts.' USING ERRCODE = '42501';
+    END IF;
+    IF TG_OP = 'UPDATE' AND NEW.is_system_owner IS DISTINCT FROM OLD.is_system_owner THEN
+        RAISE EXCEPTION 'Only a System Owner can alter system owner privileges.' USING ERRCODE = '42501';
+    END IF;
+    IF TG_OP = 'DELETE' AND OLD.is_system_owner = TRUE THEN
+        RAISE EXCEPTION 'Only a System Owner can delete a system owner account.' USING ERRCODE = '42501';
+    END IF;
+
+    IF v_caller_role = 'super_admin' THEN
+        IF TG_OP = 'INSERT' THEN
+            IF (NEW.role = 'super_admin' OR NEW.is_avencis_staff = TRUE) AND NOT v_is_verified_avencis_emp THEN
+                RAISE EXCEPTION 'Operational Super Admins can only grant super_admin access to verified active Avencis employees.' USING ERRCODE = '42501';
+            END IF;
+            RETURN NEW;
+        ELSIF TG_OP = 'UPDATE' THEN
+            IF OLD.id = v_caller_uid AND (NEW.role IS DISTINCT FROM OLD.role OR NEW.is_avencis_staff IS DISTINCT FROM OLD.is_avencis_staff) THEN
+                RAISE EXCEPTION 'Operational Super Admins cannot alter their own role privileges.' USING ERRCODE = '42501';
+            END IF;
+            IF (NEW.role = 'super_admin' OR NEW.is_avencis_staff = TRUE) AND NOT (OLD.role = 'super_admin' OR v_is_verified_avencis_emp) THEN
+                RAISE EXCEPTION 'Unrestricted role escalation requires System Owner or verified active Avencis employment.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.role = 'super_admin' AND NEW.role IS DISTINCT FROM OLD.role THEN
+                RAISE EXCEPTION 'Only a System Owner can demote an existing Super Admin account.' USING ERRCODE = '42501';
+            END IF;
+            RETURN NEW;
+        ELSIF TG_OP = 'DELETE' THEN
+            IF OLD.role = 'super_admin' THEN
+                RAISE EXCEPTION 'Only a System Owner can delete a Super Admin profile.' USING ERRCODE = '42501';
+            END IF;
+            RETURN OLD;
+        END IF;
+    END IF;
+
+    IF v_caller_role = 'client_admin' THEN
+        IF TG_OP = 'INSERT' THEN
+            IF NEW.role = 'super_admin' OR NEW.is_avencis_staff = TRUE THEN
+                RAISE EXCEPTION 'Client admins cannot create super_admin or Avencis staff profiles.' USING ERRCODE = '42501';
+            END IF;
+            IF NEW.client_id IS DISTINCT FROM v_caller_client_id THEN
+                RAISE EXCEPTION 'Client admins can only create profiles within their own client tenant.' USING ERRCODE = '42501';
+            END IF;
+            RETURN NEW;
+        ELSIF TG_OP = 'UPDATE' THEN
+            IF OLD.role = 'super_admin' OR NEW.role = 'super_admin' OR NEW.is_avencis_staff = TRUE THEN
+                RAISE EXCEPTION 'Client admins cannot modify or grant super_admin roles.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.client_id IS DISTINCT FROM v_caller_client_id OR NEW.client_id IS DISTINCT FROM v_caller_client_id THEN
+                RAISE EXCEPTION 'Client admins cannot transfer profiles across client tenants.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.id = v_caller_uid AND (NEW.role IS DISTINCT FROM OLD.role OR NEW.client_id IS DISTINCT FROM OLD.client_id) THEN
+                RAISE EXCEPTION 'Administrators cannot alter their own role or tenant.' USING ERRCODE = '42501';
+            END IF;
+            RETURN NEW;
+        ELSIF TG_OP = 'DELETE' THEN
+            IF OLD.role = 'super_admin' OR OLD.is_system_owner = TRUE THEN
+                RAISE EXCEPTION 'Client admins cannot delete super_admin profiles.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.client_id IS DISTINCT FROM v_caller_client_id THEN
+                RAISE EXCEPTION 'Client admins can only delete profiles within their own client tenant.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.id = v_caller_uid THEN
+                RAISE EXCEPTION 'Administrators cannot delete their own profile.' USING ERRCODE = '42501';
+            END IF;
+            RETURN OLD;
+        END IF;
+    END IF;
+
+    IF TG_OP = 'UPDATE' AND OLD.id = v_caller_uid THEN
+        IF NEW.role IS DISTINCT FROM OLD.role OR NEW.client_id IS DISTINCT FROM OLD.client_id OR NEW.employee_id IS DISTINCT FROM OLD.employee_id
+           OR NEW.is_system_owner IS DISTINCT FROM OLD.is_system_owner OR NEW.is_avencis_staff IS DISTINCT FROM OLD.is_avencis_staff OR NEW.id IS DISTINCT FROM OLD.id THEN
+            RAISE EXCEPTION 'Users cannot alter protected role, tenant, employee linkage, or privilege flags.' USING ERRCODE = '42501';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    RAISE EXCEPTION 'Unauthorized profile modification.' USING ERRCODE = '42501';
+END;
+$function$;

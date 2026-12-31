@@ -406,7 +406,7 @@ export interface Database {
           check_in_time: string | null;
           check_out_time: string | null;
           total_hours: number;
-          status: 'PRESENT' | 'ABSENT' | 'HALF_DAY' | 'LATE' | 'ON_DUTY' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'WEEKLY_OFF' | 'HOLIDAY';
+          status: 'PRESENT' | 'WORK_FROM_HOME' | 'ABSENT' | 'HALF_DAY' | 'LATE' | 'ON_DUTY' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'WEEKLY_OFF' | 'HOLIDAY';
           leave_request_id?: string | null;
           location_name: string | null;
           is_regularised: boolean;
@@ -421,7 +421,7 @@ export interface Database {
           check_in_time?: string | null;
           check_out_time?: string | null;
           total_hours?: number;
-          status?: 'PRESENT' | 'ABSENT' | 'HALF_DAY' | 'LATE' | 'ON_DUTY' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'WEEKLY_OFF' | 'HOLIDAY';
+          status?: 'PRESENT' | 'WORK_FROM_HOME' | 'ABSENT' | 'HALF_DAY' | 'LATE' | 'ON_DUTY' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'WEEKLY_OFF' | 'HOLIDAY';
           leave_request_id?: string | null;
           location_name?: string | null;
           is_regularised?: boolean;

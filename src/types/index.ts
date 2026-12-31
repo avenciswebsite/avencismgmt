@@ -213,7 +213,7 @@ export interface DailyAttendanceRecord {
   checkInTime?: string;
   checkOutTime?: string;
   totalHours: number;
-  status: 'PRESENT' | 'HALF_DAY' | 'LATE' | 'ON_DUTY' | 'ABSENT' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'WEEKLY_OFF' | 'HOLIDAY';
+  status: 'PRESENT' | 'WORK_FROM_HOME' | 'HALF_DAY' | 'LATE' | 'ON_DUTY' | 'ABSENT' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'WEEKLY_OFF' | 'HOLIDAY';
   leaveRequestId?: string;
   locationName: string;
   isRegularised: boolean;

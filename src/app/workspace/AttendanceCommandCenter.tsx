@@ -46,10 +46,13 @@ export const AttendanceCommandCenter: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Filters
-  const [filterDate, setFilterDate] = useState('2026-11-03');
+  const [filterDate, setFilterDate] = useState(() =>
+    new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  );
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterDept, setFilterDept] = useState('ALL');
   const [filterLoc, setFilterLoc] = useState('ALL');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
   const userRole = currentUser?.role;
@@ -138,7 +141,7 @@ export const AttendanceCommandCenter: React.FC = () => {
   });
 
   // Calculate real metrics
-  const presentCount = records.filter(r => r.status === 'PRESENT').length;
+  const presentCount = records.filter(r => ['PRESENT', 'WORK_FROM_HOME', 'LATE', 'ON_DUTY'].includes(r.status)).length;
   const halfDayCount = records.filter(r => r.status === 'HALF_DAY').length;
   const paidLeaveCount = records.filter(r => r.status === 'PAID_LEAVE').length;
   const unpaidLeaveCount = records.filter(r => r.status === 'UNPAID_LEAVE').length;
@@ -272,26 +275,42 @@ export const AttendanceCommandCenter: React.FC = () => {
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {/* Search */}
-            <div className="relative w-48">
+            <div className="relative flex-1 min-w-[160px] sm:w-48">
               <Search className="w-3.5 h-3.5 text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 placeholder="Search staff..."
-                className="w-full pl-8 pr-2.5 py-1 bg-surface-container-low rounded-lg border border-surface-container-high text-xs"
+                className="w-full pl-8 pr-2.5 py-1.5 bg-surface-container-low rounded-lg border border-surface-container-high text-xs"
               />
             </div>
 
-            {/* Department Filter */}
+            <button
+              type="button"
+              onClick={() => setShowMoreFilters(prev => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                showMoreFilters || filterDept !== 'ALL' || filterLoc !== 'ALL' || filterStatus !== 'ALL'
+                  ? 'border-accent/40 bg-accent/10 text-accent'
+                  : 'border-surface-container-high bg-surface-container-low text-on-surface-variant hover:text-primary'
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              <span>More Filters</span>
+            </button>
+          </div>
+        </div>
+
+        {showMoreFilters && (
+          <div className="px-4 py-2.5 border-b border-surface-container-high bg-surface-container-low/50 flex flex-wrap items-center gap-3 text-xs">
             <div className="flex items-center space-x-1.5">
               <span className="text-on-surface-variant font-medium">Dept:</span>
               <select
                 value={filterDept}
                 onChange={e => setFilterDept(e.target.value)}
-                className="px-2 py-1 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
+                className="px-2 py-1 bg-white rounded-lg border border-surface-container-high font-semibold text-xs"
               >
                 <option value="ALL">All Depts</option>
                 {departments.map(d => (
@@ -300,13 +319,12 @@ export const AttendanceCommandCenter: React.FC = () => {
               </select>
             </div>
 
-            {/* Location Filter */}
             <div className="flex items-center space-x-1.5">
               <span className="text-on-surface-variant font-medium">Site:</span>
               <select
                 value={filterLoc}
                 onChange={e => setFilterLoc(e.target.value)}
-                className="px-2 py-1 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
+                className="px-2 py-1 bg-white rounded-lg border border-surface-container-high font-semibold text-xs"
               >
                 <option value="ALL">All Sites</option>
                 {locations.map(l => (
@@ -315,16 +333,16 @@ export const AttendanceCommandCenter: React.FC = () => {
               </select>
             </div>
 
-            {/* Status Filter */}
             <div className="flex items-center space-x-1.5">
               <span className="text-on-surface-variant font-semibold">Status:</span>
               <select
                 value={filterStatus}
                 onChange={e => setFilterStatus(e.target.value)}
-                className="px-2.5 py-1 bg-surface-container-low rounded-lg border border-surface-container-high font-semibold text-xs"
+                className="px-2.5 py-1 bg-white rounded-lg border border-surface-container-high font-semibold text-xs"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="PRESENT">Present</option>
+                <option value="WORK_FROM_HOME">Work From Home</option>
                 <option value="HALF_DAY">Half Day</option>
                 <option value="PAID_LEAVE">Paid Leave</option>
                 <option value="UNPAID_LEAVE">Unpaid Leave (LWP)</option>
@@ -333,8 +351,22 @@ export const AttendanceCommandCenter: React.FC = () => {
                 <option value="ABSENT">Absent</option>
               </select>
             </div>
+
+            {(filterDept !== 'ALL' || filterLoc !== 'ALL' || filterStatus !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterDept('ALL');
+                  setFilterLoc('ALL');
+                  setFilterStatus('ALL');
+                }}
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                Reset
+              </button>
+            )}
           </div>
-        </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
