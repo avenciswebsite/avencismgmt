@@ -20,6 +20,7 @@ import {
   Home, 
   Clock, 
   FileCheck2,
+  MessageSquareText,
   Sliders,
   Sparkles,
   ArrowLeft,
@@ -80,6 +81,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const isPortalPunch = path === '/portal/punch' || path === '/portal/check-in';
     const isPortalLeave = path.includes('/portal/leave');
     const isPortalRegularisation = path.includes('/portal/regularisation');
+    const isPortalRequests = path.includes('/portal/request');
     const isPortalPayslips = path.includes('/portal/payslip');
     const isPortalPolicies = path.includes('/portal/polic');
 
@@ -188,6 +190,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <ShieldCheck className={getIconClasses(isPortalRegularisation)} />
                 <span>Regularisations</span>
               </NavLink>
+
+              <NavLink
+                to="/portal/requests"
+                onClick={onCloseMobile}
+                className={() => getNavItemClasses(isPortalRequests)}
+              >
+                <MessageSquareText className={getIconClasses(isPortalRequests)} />
+                <span>Requests / Queries</span>
+              </NavLink>
             </>
           )}
 
@@ -256,6 +267,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isWorkspaceEmployeesActive = path.includes('/workspace') && path.includes('/employee');
   const isWorkspaceAttendanceActive = path.includes('/workspace') && path.includes('/attendance') && !path.includes('/regularisation');
   const isWorkspaceRegularisationActive = path.includes('/workspace') && path.includes('/regularisation');
+  const isWorkspaceRequestsActive = path.includes('/workspace') && path.includes('/request');
   const isWorkspaceLeaveActive = path.includes('/workspace') && (path.includes('/leave') || path.includes('/leaves'));
   const isWorkspacePayrollActive = path.includes('/workspace') && path.includes('/payroll') && !path.includes('/payslip');
   const isWorkspacePayslipsActive = path.includes('/workspace') && path.includes('/payslip');
@@ -418,6 +430,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <Clock className={getIconClasses(isWorkspaceRegularisationActive)} />
                   <span>Regularisation Queue</span>
+                </NavLink>
+
+                <NavLink
+                  to={effectiveClientId ? `/workspace/${effectiveClientId}/requests` : '/workspace/requests'}
+                  onClick={onCloseMobile}
+                  className={() => getNavItemClasses(isWorkspaceRequestsActive)}
+                >
+                  <MessageSquareText className={getIconClasses(isWorkspaceRequestsActive)} />
+                  <span>Requests / Queries</span>
                 </NavLink>
 
                 <NavLink

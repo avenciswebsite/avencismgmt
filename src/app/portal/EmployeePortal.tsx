@@ -6,18 +6,20 @@ import { employeeService } from '../../services/employeeService';
 import { attendanceService } from '../../services/attendanceService';
 import { leaveService } from '../../services/leaveService';
 import { payrollService } from '../../services/payrollService';
+import { requestService, EMPLOYEE_REQUEST_CATEGORIES } from '../../services/requestService';
 import { calculateEffectiveLeaveDays } from '../../services/leaveCalculationHelper';
 import { 
   getDaysInMonth, 
   aggregateMonthlyAttendance, 
   calculateEmployeePayrollItem 
 } from '../../services/payrollCalculationHelper';
-import { CallerScope, LeaveBalanceRow, LeaveRequestRow, PayslipRow } from '../../services/serviceTypes';
+import { CallerScope, EmployeeRequestCategory, EmployeeRequestRow, LeaveBalanceRow, LeaveRequestRow, PayslipRow } from '../../services/serviceTypes';
 import { 
   Clock, 
   Calendar, 
   FileText, 
   ShieldCheck, 
+  MessageSquareText,
   CheckCircle2, 
   AlertCircle, 
   AlertTriangle, 
@@ -40,8 +42,10 @@ import {
 import { ChangePasswordModal } from '../../components/auth/ChangePasswordModal';
 
 interface EmployeePortalProps {
-  defaultTab?: 'punch' | 'leaves' | 'regularisations' | 'payslips' | 'policies';
+  defaultTab?: 'punch' | 'leaves' | 'regularisations' | 'requests' | 'payslips' | 'policies';
 }
+
+const getIstTodayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'punch' }) => {
   const { user } = useAuth();
@@ -50,17 +54,18 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
   const location = useLocation();
 
   // Tab State - Persistent tabs
-  const getInitialTab = (): 'punch' | 'leaves' | 'regularisations' | 'payslips' | 'policies' => {
+  const getInitialTab = (): 'punch' | 'leaves' | 'regularisations' | 'requests' | 'payslips' | 'policies' => {
     const path = location.pathname;
     if (path.includes('/punch') || path.includes('/check-in')) return 'punch';
     if (path.includes('/leave')) return 'leaves';
     if (path.includes('/regularisations')) return 'regularisations';
+    if (path.includes('/requests')) return 'requests';
     if (path.includes('/payslips')) return 'payslips';
     if (path.includes('/policies')) return 'policies';
     return defaultTab;
   };
 
-  const [activeTab, setActiveTab] = useState<'punch' | 'leaves' | 'regularisations' | 'payslips' | 'policies'>(getInitialTab());
+  const [activeTab, setActiveTab] = useState<'punch' | 'leaves' | 'regularisations' | 'requests' | 'payslips' | 'policies'>(getInitialTab());
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   // Keep activeTab in sync if route prop changes
@@ -69,6 +74,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
     if (path.includes('/punch') || path.includes('/check-in')) setActiveTab('punch');
     else if (path.includes('/leave')) setActiveTab('leaves');
     else if (path.includes('/regularisations')) setActiveTab('regularisations');
+    else if (path.includes('/requests')) setActiveTab('requests');
     else if (path.includes('/payslips')) setActiveTab('payslips');
     else if (path.includes('/policies')) setActiveTab('policies');
   }, [location.pathname]);
@@ -102,17 +108,26 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
 
   // Leave Form state
   const [leaveType, setLeaveType] = useState<'PL' | 'CL' | 'SL' | 'LWP'>('PL');
-  const [startDate, setStartDate] = useState<string>('2026-12-11');
-  const [endDate, setEndDate] = useState<string>('2026-12-11');
+  const [startDate, setStartDate] = useState<string>(() => getIstTodayIso());
+  const [endDate, setEndDate] = useState<string>(() => getIstTodayIso());
   const [leaveReason, setLeaveReason] = useState<string>('');
   const [isHalfDay, setIsHalfDay] = useState<boolean>(false);
   const [leaveAppliedSuccess, setLeaveAppliedSuccess] = useState<boolean>(false);
 
   // Regularisation Form state
-  const [regDate, setRegDate] = useState<string>('2026-11-02');
+  const [regDate, setRegDate] = useState<string>(() => getIstTodayIso());
   const [regCheckIn, setRegCheckIn] = useState<string>('09:00 AM');
   const [regCheckOut, setRegCheckOut] = useState<string>('06:00 PM');
   const [regReason, setRegReason] = useState<string>('');
+
+  // Employee Requests / Queries state
+  const [liveQueries, setLiveQueries] = useState<EmployeeRequestRow[]>([]);
+  const [queryCategory, setQueryCategory] = useState<EmployeeRequestCategory>('ATTENDANCE_CORRECTION');
+  const [queryDate, setQueryDate] = useState<string>(() => getIstTodayIso());
+  const [querySubject, setQuerySubject] = useState<string>('');
+  const [queryMessage, setQueryMessage] = useState<string>('');
+  const [isSubmittingQuery, setIsSubmittingQuery] = useState<boolean>(false);
+  const [queryFeedback, setQueryFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Work From Home (WFH) Request state
   const [showWfhModal, setShowWfhModal] = useState<boolean>(false);
@@ -299,7 +314,7 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
   // Live Attendance & Regularisations loader from attendanceService
   const loadLiveAttendance = useCallback(async () => {
     if (!currentClientId || !currentEmpId) return;
-    const todayDate = new Date().toISOString().split('T')[0];
+    const todayDate = getIstTodayIso();
     const scope: CallerScope | undefined = userRole ? {
       role: userRole,
       clientId: userClientId || currentClientId,
@@ -307,11 +322,12 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
     } : undefined;
 
     try {
-      const [attRes, corrRes, balRes, reqRes] = await Promise.all([
+      const [attRes, corrRes, balRes, reqRes, queryRes] = await Promise.all([
         attendanceService.getTodayAttendance(currentClientId, currentEmpId, todayDate, scope),
         attendanceService.getRegularisationRequests({ clientId: currentClientId, employeeId: currentEmpId }, scope),
         leaveService.getLeaveBalances(currentEmpId, undefined, scope),
-        leaveService.getLeaveRequests({ clientId: currentClientId, employeeId: currentEmpId }, scope)
+        leaveService.getLeaveRequests({ clientId: currentClientId, employeeId: currentEmpId }, scope),
+        requestService.getEmployeeRequests(currentClientId, currentEmpId, scope)
       ]);
       if (attRes.data?.muster) {
         setLiveMuster(attRes.data.muster);
@@ -324,6 +340,9 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
       }
       if (reqRes.data) {
         setLiveLeaveRequests(reqRes.data);
+      }
+      if (queryRes.data) {
+        setLiveQueries(queryRes.data);
       }
     } catch (e) {
       console.error('Failed to load live portal data:', e);
@@ -635,6 +654,46 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
     }
   };
 
+  const handleSubmitQuery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentClient || !currentEmp) return;
+    if (!querySubject.trim() || !queryMessage.trim()) {
+      setQueryFeedback({ type: 'error', message: 'Please enter a subject and explain your request or attendance mistake.' });
+      return;
+    }
+
+    setIsSubmittingQuery(true);
+    setQueryFeedback(null);
+    try {
+      const res = await requestService.submitEmployeeRequest(
+        {
+          clientId: currentClient.id,
+          employeeId: currentEmp.id,
+          category: queryCategory,
+          targetDate: queryDate,
+          subject: querySubject.trim(),
+          message: queryMessage.trim(),
+        },
+        callerScope
+      );
+      if (res.success && res.data) {
+        setQueryFeedback({
+          type: 'success',
+          message: 'Request / query sent to your Manager. You will see their reply here once resolved.',
+        });
+        setQuerySubject('');
+        setQueryMessage('');
+        await loadLiveAttendance();
+      } else {
+        setQueryFeedback({ type: 'error', message: res.error?.message || 'Unable to submit request.' });
+      }
+    } catch (err: any) {
+      setQueryFeedback({ type: 'error', message: err.message || 'Unable to submit request.' });
+    } finally {
+      setIsSubmittingQuery(false);
+    }
+  };
+
   // Salary breakdown for Payslip preview & published payslips
   let calendarDays = 30;
   let paidDays = 30;
@@ -786,7 +845,8 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
           { key: 'punch', label: 'Mobile Punch Card', icon: Clock, badge: todayAttendance?.checkInTime ? 'Punched In' : 'Pending' },
           { key: 'leaves', label: 'Leave Center', icon: Calendar, badge: `${leaveBalances.reduce((acc, b) => acc + b.closing, 0)}d avail` },
           { key: 'regularisations', label: 'Regularisations', icon: ShieldCheck, badge: `${employeeCorrections.filter(c => c.status === 'PENDING').length} pending` },
-          { key: 'payslips', label: 'My Payslips', icon: FileText, badge: 'Oct 2026' },
+          { key: 'requests', label: 'Requests / Queries', icon: MessageSquareText, badge: `${liveQueries.filter(q => q.status === 'PENDING').length} open` },
+          { key: 'payslips', label: 'My Payslips', icon: FileText, badge: `${publishedPayslips.length} slips` },
           { key: 'policies', label: 'Company Policies', icon: Sliders },
         ].map((t) => {
           const Icon = t.icon;
@@ -1255,7 +1315,15 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
         {/* TAB 3: REGULARISATIONS                                        */}
         {/* ------------------------------------------------------------- */}
         {activeTab === 'regularisations' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+              <div>
+                <strong className="font-semibold">What is Regularisation for?</strong>{' '}
+                Use Regularisation when you worked on a working day, but forgot to punch in/out, faced a GPS/network issue at site, or worked off-site with manager permission and need your Shift Timings corrected. If you made a mistake in applying attendance/leave or have a Sunday/payroll question, use the <strong>Requests / Queries</strong> tab.
+              </div>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-1 bg-surface-container-lowest p-6 rounded-xl border border-outline-variant/30 space-y-4 shadow-sm">
               <h3 className="font-serif text-lg text-primary font-normal">Request Regularisation</h3>
               {regSuccess && (
@@ -1368,6 +1436,153 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
               </div>
             </div>
           </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* TAB: REQUESTS / QUERIES                                       */}
+        {/* ------------------------------------------------------------- */}
+        {activeTab === 'requests' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-1 bg-surface-container-lowest p-6 rounded-xl border border-outline-variant/30 space-y-4 shadow-sm">
+              <div>
+                <h3 className="font-serif text-lg text-primary font-normal">Raise a Request / Query</h3>
+                <p className="text-[11px] text-on-surface-variant mt-0.5">
+                  Report attendance mistakes, WFH exceptions, Sunday/off-day work, or payroll questions directly to your Manager.
+                </p>
+              </div>
+              {queryFeedback && (
+                <div className={`p-3 rounded-lg text-xs border ${
+                  queryFeedback.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-red-50 text-red-800 border-red-200'
+                }`}>
+                  {queryFeedback.message}
+                </div>
+              )}
+              <form onSubmit={handleSubmitQuery} className="space-y-3.5 text-xs">
+                <div>
+                  <label className="block text-on-surface-variant font-medium mb-1">Category</label>
+                  <select
+                    value={queryCategory}
+                    onChange={(e) => setQueryCategory(e.target.value as EmployeeRequestCategory)}
+                    className="w-full p-2.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface focus:outline-primary"
+                  >
+                    {EMPLOYEE_REQUEST_CATEGORIES.map(c => (
+                      <option key={c.value} value={c.value}>{c.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-on-surface-variant font-medium mb-1">Relevant Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={queryDate}
+                    onChange={(e) => setQueryDate(e.target.value)}
+                    className="w-full p-2.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface focus:outline-primary"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-on-surface-variant font-medium mb-1">Subject</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={180}
+                    value={querySubject}
+                    onChange={(e) => setQuerySubject(e.target.value)}
+                    placeholder="e.g. Clicked wrong punch-in / Worked on Sunday"
+                    className="w-full p-2.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface focus:outline-primary"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-on-surface-variant font-medium mb-1">Explanation / Details</label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={queryMessage}
+                    onChange={(e) => setQueryMessage(e.target.value)}
+                    placeholder="Explain clearly what happened and what correction or answer you need..."
+                    className="w-full p-2.5 bg-surface-container-low rounded-lg border border-outline-variant/30 text-on-surface focus:outline-primary"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingQuery}
+                  className="w-full py-3 bg-primary text-white rounded-lg font-semibold text-xs hover:bg-primary-dark transition-colors shadow disabled:opacity-60"
+                >
+                  {isSubmittingQuery ? 'Sending Request...' : 'Send Request / Query'}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 bg-surface-container-lowest p-6 rounded-xl border border-outline-variant/30 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <h4 className="font-serif text-base text-primary font-normal">My Submitted Requests &amp; Replies</h4>
+                <span className="text-xs text-on-surface-variant">{liveQueries.length} records</span>
+              </div>
+
+              {liveQueries.length === 0 ? (
+                <div className="py-10 text-center text-xs text-on-surface-variant">
+                  No requests or queries submitted yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto text-xs">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-outline-variant/30 text-on-surface-variant">
+                        <th className="py-2.5 pr-3">Category &amp; Date</th>
+                        <th className="py-2.5 pr-3">Subject &amp; Message</th>
+                        <th className="py-2.5 pr-3">Manager Reply</th>
+                        <th className="py-2.5 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline-variant/20 align-top">
+                      {liveQueries.map(q => (
+                        <tr key={q.id}>
+                          <td className="py-3 pr-3 whitespace-nowrap">
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-surface-container text-[10px] font-semibold text-primary">
+                              {EMPLOYEE_REQUEST_CATEGORIES.find(c => c.value === q.category)?.label || q.category}
+                            </span>
+                            <div className="text-[11px] text-on-surface-variant mt-1">{q.target_date}</div>
+                          </td>
+                          <td className="py-3 pr-3 max-w-[260px]">
+                            <div className="font-bold text-primary">{q.subject}</div>
+                            <div className="text-on-surface-variant whitespace-pre-line mt-0.5">{q.message}</div>
+                          </td>
+                          <td className="py-3 pr-3 text-on-surface-variant max-w-[200px]">
+                            {q.manager_reply ? (
+                              <div>
+                                <div>{q.manager_reply}</div>
+                                {q.decided_by_name && (
+                                  <div className="text-[10px] text-outline mt-0.5">by {q.decided_by_name}</div>
+                                )}
+                              </div>
+                            ) : (
+                              <span>—</span>
+                            )}
+                          </td>
+                          <td className="py-3 text-right whitespace-nowrap">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              q.status === 'RESOLVED' ? 'bg-emerald-100 text-emerald-800' :
+                              q.status === 'REJECTED' ? 'bg-red-100 text-red-800' :
+                              'bg-amber-100 text-amber-800'
+                            }`}>
+                              {q.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
 
@@ -1386,20 +1601,20 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
               </div>
 
               <div className="space-y-3">
-                {(publishedPayslips.length > 0
-                  ? publishedPayslips.map(p => ({
+                {publishedPayslips.length === 0 ? (
+                  <div className="p-6 text-center rounded-xl bg-surface-container-low border border-outline-variant/20 text-xs text-on-surface-variant">
+                    No finalized payslips have been published yet. Once your monthly payroll run is locked, your official payslip will appear here.
+                  </div>
+                ) : (
+                  publishedPayslips.map((p, idx) => {
+                    const slip = {
                       month: `${new Date(p.period_year, p.period_month - 1).toLocaleString('en-US', { month: 'long' })} ${p.period_year}`,
-                      gross: grossEarnings,
+                      gross: (p as any).gross_earnings || grossEarnings,
                       net: p.net_salary || netPay,
-                      days: paidDays,
+                      days: (p as any).paid_days || paidDays,
                       status: 'LOCKED & AUDITED',
-                    }))
-                  : [
-                      { month: 'October 2026', gross: grossEarnings, net: netPay, days: paidDays, status: 'LOCKED & AUDITED' },
-                      { month: 'September 2026', gross: grossEarnings, net: netPay, days: 30, status: 'LOCKED & AUDITED' },
-                      { month: 'August 2026', gross: grossEarnings, net: netPay, days: 31, status: 'LOCKED & AUDITED' },
-                    ]
-                ).map((slip, idx) => (
+                    };
+                    return (
                   <div key={idx} className="p-4 bg-surface-container-low rounded-xl border border-outline-variant/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5">
                       <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
@@ -1430,7 +1645,9 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ defaultTab = 'pu
                       </button>
                     </div>
                   </div>
-                ))}
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>

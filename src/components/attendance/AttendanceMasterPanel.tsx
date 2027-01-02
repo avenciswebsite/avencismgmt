@@ -168,6 +168,9 @@ const MONTH_NAMES = [
 export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ clientId, clientName }) => {
   const { currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role === 'super_admin' || Boolean(currentUser?.isAvencisStaff);
+  const canEditMatrix =
+    isSuperAdmin ||
+    ['client_admin', 'hr_admin', 'client_manager', 'location_manager'].includes(currentUser?.role || '');
 
   const now = useMemo(() => new Date(), []);
   const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
@@ -315,7 +318,7 @@ export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ cl
 
   const handleSaveCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCell || !isSuperAdmin) return;
+    if (!selectedCell || !canEditMatrix) return;
     if (matrix?.payrollLocked) {
       setSaveError('Payroll is finalized and locked for this period. Attendance corrections are disabled.');
       return;
@@ -372,10 +375,10 @@ export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ cl
             <h2 className="font-serif text-xl text-primary font-normal">
               Monthly Attendance Master Panel
             </h2>
-            {isSuperAdmin ? (
+            {canEditMatrix ? (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
                 <ShieldCheck className="w-3 h-3" />
-                <span>Interactive Super Admin Override Enabled</span>
+                <span>Interactive Attendance Editing Enabled</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant">
@@ -827,9 +830,9 @@ export const AttendanceMasterPanel: React.FC<AttendanceMasterPanelProps> = ({ cl
                 )}
               </div>
 
-              {!isSuperAdmin ? (
+              {!canEditMatrix ? (
                 <div className="p-3 rounded-lg bg-surface-container text-on-surface-variant text-xs">
-                  Attendance overrides via the Master Panel are restricted to Avencis Super Admins. Use the Regularisation Queue for standard approval requests.
+                  Editing attendance cells directly on the Master Panel is restricted to authorized Managers and Avencis Super Admins.
                 </div>
               ) : matrix?.payrollLocked ? (
                 <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2">

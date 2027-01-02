@@ -30,6 +30,7 @@ import { AddEmployeeWizard } from './app/workspace/AddEmployeeWizard';
 import { EmployeeProfileView } from './app/workspace/EmployeeProfileView';
 import { AttendanceCommandCenter } from './app/workspace/AttendanceCommandCenter';
 import { AttendanceRegularisations } from './app/workspace/AttendanceRegularisations';
+import { RequestsQueriesView } from './app/workspace/RequestsQueriesView';
 import { LeaveManagement } from './app/workspace/LeaveManagement';
 import { PayrollDashboard } from './app/workspace/PayrollDashboard';
 import { PayrollGuidedWizard } from './app/workspace/PayrollGuidedWizard';
@@ -175,6 +176,7 @@ export const App: React.FC = () => {
                 <Route path="/workspace/:clientId/employees/:employeeId" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeProfileView /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/attendance" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceCommandCenter /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/attendance/regularisations" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceRegularisations /></ModuleGuard>} />
+                <Route path="/workspace/:clientId/requests" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><RequestsQueriesView /></ModuleGuard>} />
                 <Route path="/workspace/:clientId/settings" element={<ClientPolicySettings />} />
                 <Route path="/workspace/:clientId/policies" element={<ClientPolicySettings />} />
                 <Route path="/workspace/:clientId/payroll" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayrollDashboard /></ModuleGuard>} />
@@ -188,6 +190,7 @@ export const App: React.FC = () => {
                 <Route path="/workspace/employees/:employeeId" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><EmployeeProfileView /></ModuleGuard>} />
                 <Route path="/workspace/attendance" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceCommandCenter /></ModuleGuard>} />
                 <Route path="/workspace/regularisations" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><AttendanceRegularisations /></ModuleGuard>} />
+                <Route path="/workspace/requests" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><RequestsQueriesView /></ModuleGuard>} />
                 <Route path="/workspace/leaves" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
                 <Route path="/workspace/leave" element={<ModuleGuard moduleId="attendance_workforce" allowSuperAdminBypass><LeaveManagement /></ModuleGuard>} />
                 <Route path="/workspace/payroll" element={<ModuleGuard moduleId="payroll" allowSuperAdminBypass><PayrollDashboard /></ModuleGuard>} />
@@ -206,6 +209,7 @@ export const App: React.FC = () => {
                 <Route path="/portal/leave" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="leaves" /></ModuleGuard>} />
                 <Route path="/portal/leaves" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="leaves" /></ModuleGuard>} />
                 <Route path="/portal/regularisations" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="regularisations" /></ModuleGuard>} />
+                <Route path="/portal/requests" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="requests" /></ModuleGuard>} />
                 <Route path="/portal/payslips" element={<ModuleGuard moduleId="payroll"><EmployeePortal defaultTab="payslips" /></ModuleGuard>} />
                 <Route path="/portal/policies" element={<ModuleGuard moduleId="attendance_workforce"><EmployeePortal defaultTab="policies" /></ModuleGuard>} />
 

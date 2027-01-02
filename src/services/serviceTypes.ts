@@ -190,6 +190,43 @@ export interface SubmitLeavePayload {
   isHalfDay?: boolean;
 }
 
+export type EmployeeRequestCategory =
+  | 'ATTENDANCE_CORRECTION'
+  | 'WFH_EXCEPTION'
+  | 'WEEKLY_OFF_WORK'
+  | 'PAYROLL_QUESTION'
+  | 'OTHER';
+
+export type EmployeeRequestStatus = 'PENDING' | 'RESOLVED' | 'REJECTED';
+
+export interface EmployeeRequestRow {
+  id: string;
+  client_id: string;
+  employee_id: string;
+  employee_name?: string;
+  employee_code?: string;
+  category: EmployeeRequestCategory;
+  target_date: string;
+  subject: string;
+  message: string;
+  status: EmployeeRequestStatus;
+  manager_reply?: string | null;
+  decided_by?: string | null;
+  decided_by_name?: string | null;
+  decided_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubmitEmployeeRequestPayload {
+  clientId: string;
+  employeeId: string;
+  category: EmployeeRequestCategory;
+  targetDate: string;
+  subject: string;
+  message: string;
+}
+
 /**
  * Calculates Great-Circle Distance between two GPS points using the Haversine formula.
  * Earth Radius = 6,371,000 meters.

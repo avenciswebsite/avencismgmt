@@ -1,16 +1,28 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { useModule } from '../../context/ModuleContext';
 import { useTaskData } from '../../modules/task-management/context/TaskDataContext';
+import { supabase } from '../../lib/supabase';
 import { attendanceService } from '../../services/attendanceService';
 import { leaveService } from '../../services/leaveService';
+import { requestService } from '../../services/requestService';
+import {
+  dispatchBrowserNotification,
+  getAlertPrefs,
+  getBrowserNotificationPermission,
+  playNotificationRing,
+  saveAlertPrefs,
+  triggerVibrate,
+  unlockAlertsAndRequestPermission,
+} from '../../utils/notificationAlerts';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { 
   Building2, 
   ChevronDown, 
   Bell, 
+  BellRing,
   Search, 
   LogOut, 
   Key,
@@ -24,12 +36,15 @@ import {
   Layers,
   Home,
   Calendar,
+  MessageSquareText,
+  Volume2,
+  VolumeX,
   User as UserIcon
 } from 'lucide-react';
 
 interface WfmNotificationItem {
   id: string;
-  badge: 'WFH' | 'PUNCH' | 'LEAVE';
+  badge: 'WFH' | 'PUNCH' | 'LEAVE' | 'QUERY';
   title: string;
   message: string;
   createdAt: string;
@@ -70,6 +85,13 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
   const effectiveClientId = activeClientId || currentUser?.clientId || '';
 
   const [wfmNotifications, setWfmNotifications] = useState<WfmNotificationItem[]>([]);
+  const [alertPrefs, setAlertPrefs] = useState(() => getAlertPrefs());
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission()
+  );
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const hasInitializedNotifsRef = useRef<boolean>(false);
+
   const [dismissedWfmIds, setDismissedWfmIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('avencis_dismissed_wfm_notifs');
@@ -103,9 +125,10 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
 
     try {
       if (isReviewer) {
-        const [corrRes, leaveRes] = await Promise.all([
+        const [corrRes, leaveRes, queryRes] = await Promise.all([
           attendanceService.getRegularisationRequests({ clientId: effectiveClientId, status: 'PENDING' }, scope),
           leaveService.getLeaveRequests({ clientId: effectiveClientId, status: 'PENDING' }, scope),
+          requestService.getEmployeeRequests(effectiveClientId, undefined, scope),
         ]);
 
         if (corrRes.success && corrRes.data) {
@@ -149,13 +172,31 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
               });
             });
         }
+
+        if (queryRes.success && queryRes.data) {
+          queryRes.data
+            .filter(q => q.status === 'PENDING' && (!currentUser.employeeId || q.employee_id !== currentUser.employeeId))
+            .forEach(q => {
+              const empName = q.employee_name || 'Staff Member';
+              items.push({
+                id: `wfm-query-${q.id}`,
+                badge: 'QUERY',
+                title: `Request / Query: ${q.subject}`,
+                message: `${empName} (${q.target_date}): ${q.message}`,
+                createdAt: q.created_at || new Date().toISOString(),
+                deepLink: `/workspace/${effectiveClientId}/requests`,
+                isRead: false,
+              });
+            });
+        }
       } else if (currentUser.employeeId) {
-        const [corrRes, leaveRes] = await Promise.all([
+        const [corrRes, leaveRes, queryRes] = await Promise.all([
           attendanceService.getRegularisationRequests(
             { clientId: effectiveClientId, employeeId: currentUser.employeeId },
             scope
           ),
           leaveService.getLeaveRequests({ clientId: effectiveClientId, employeeId: currentUser.employeeId }, scope),
+          requestService.getEmployeeRequests(effectiveClientId, currentUser.employeeId, scope),
         ]);
 
         if (corrRes.success && corrRes.data) {
@@ -199,20 +240,92 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
               });
             });
         }
+
+        if (queryRes.success && queryRes.data) {
+          queryRes.data
+            .filter(q => ['RESOLVED', 'REJECTED'].includes(q.status))
+            .slice(0, 5)
+            .forEach(q => {
+              const id = `wfm-self-query-${q.id}-${q.status}`;
+              items.push({
+                id,
+                badge: 'QUERY',
+                title: `Request ${q.status === 'RESOLVED' ? 'Resolved' : 'Rejected'}: ${q.subject}`,
+                message: q.manager_reply ? `Reply: "${q.manager_reply}"` : `Your request for ${q.target_date} was reviewed.`,
+                createdAt: q.decided_at || q.updated_at || q.created_at,
+                deepLink: '/portal/requests',
+                isRead: dismissedWfmIds.includes(id),
+              });
+            });
+        }
       }
     } catch (err) {
       console.warn('[TopNav] Could not load WFM notifications:', err);
     }
 
     items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    if (!hasInitializedNotifsRef.current) {
+      items.forEach(i => seenNotifIdsRef.current.add(i.id));
+      hasInitializedNotifsRef.current = true;
+    } else {
+      const freshItems = items.filter(i => !i.isRead && !seenNotifIdsRef.current.has(i.id));
+      items.forEach(i => seenNotifIdsRef.current.add(i.id));
+      if (freshItems.length > 0) {
+        const prefs = getAlertPrefs();
+        if (prefs.soundEnabled) playNotificationRing();
+        if (prefs.vibrateEnabled) triggerVibrate();
+        if (prefs.pushEnabled) {
+          const first = freshItems[0];
+          dispatchBrowserNotification(
+            freshItems.length === 1 ? first.title : `${freshItems.length} New WFM Notifications`,
+            freshItems.length === 1 ? first.message : `${first.title}: ${first.message}`,
+            () => navigate(first.deepLink)
+          );
+        }
+      }
+    }
+
     setWfmNotifications(items);
-  }, [currentUser, effectiveClientId, dismissedWfmIds, isSuperAdmin, isConfigurableModuleEnabled]);
+  }, [currentUser, effectiveClientId, dismissedWfmIds, isSuperAdmin, isConfigurableModuleEnabled, navigate]);
+
+  useEffect(() => {
+    hasInitializedNotifsRef.current = false;
+    seenNotifIdsRef.current.clear();
+  }, [currentUser?.id, effectiveClientId]);
 
   useEffect(() => {
     loadWfmNotifications();
-    const timer = setInterval(loadWfmNotifications, 30000);
-    return () => clearInterval(timer);
-  }, [loadWfmNotifications, location.pathname]);
+    const timer = setInterval(loadWfmNotifications, 15000);
+
+    if (!effectiveClientId) {
+      return () => clearInterval(timer);
+    }
+
+    const channel = supabase
+      .channel(`wfm-notifs-${effectiveClientId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'attendance_corrections', filter: `client_id=eq.${effectiveClientId}` },
+        () => loadWfmNotifications()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'leave_requests', filter: `client_id=eq.${effectiveClientId}` },
+        () => loadWfmNotifications()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'employee_requests', filter: `client_id=eq.${effectiveClientId}` },
+        () => loadWfmNotifications()
+      )
+      .subscribe();
+
+    return () => {
+      clearInterval(timer);
+      supabase.removeChannel(channel);
+    };
+  }, [loadWfmNotifications, location.pathname, effectiveClientId]);
 
   const combinedNotifications = useMemo(() => {
     const taskItems = notifications.map(n => ({
@@ -553,12 +666,52 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
                   {unreadNotifs.length > 0 ? `${unreadNotifs.length} Action / Unread` : 'All Caught Up'}
                 </span>
               </div>
+              <div className="mt-2 mb-1 p-2 rounded-lg bg-surface-container-low border border-outline-variant/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5 text-on-surface-variant">
+                  <BellRing className="w-3.5 h-3.5 text-primary shrink-0" />
+                  <span>
+                    {pushPermission === 'granted'
+                      ? 'Alerts Active (Sound, Ring & Vibrate)'
+                      : pushPermission === 'denied'
+                      ? 'Browser Notifications Blocked in Settings'
+                      : 'Enable Push, Ring & Vibrate Alerts'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = { ...alertPrefs, soundEnabled: !alertPrefs.soundEnabled };
+                      setAlertPrefs(next);
+                      saveAlertPrefs(next);
+                      if (next.soundEnabled) await playNotificationRing();
+                    }}
+                    className="p-1 rounded border border-outline-variant/30 bg-white hover:bg-surface-container text-primary"
+                    title={alertPrefs.soundEnabled ? 'Mute Ring Sound' : 'Unmute Ring Sound'}
+                  >
+                    {alertPrefs.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5 text-on-surface-variant" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await unlockAlertsAndRequestPermission();
+                      setPushPermission(res.permission);
+                      const updated = { ...alertPrefs, soundEnabled: true, vibrateEnabled: true, pushEnabled: true };
+                      setAlertPrefs(updated);
+                      saveAlertPrefs(updated);
+                    }}
+                    className="px-2 py-1 rounded bg-primary hover:bg-primary-dark text-white font-semibold text-[10px]"
+                  >
+                    {pushPermission === 'granted' ? 'Test Ring' : 'Allow & Test'}
+                  </button>
+                </div>
+              </div>
               {combinedNotifications.length === 0 ? (
                 <div className="py-6 text-center text-xs text-on-surface-variant">
                   <Bell className="w-6 h-6 mx-auto mb-2 opacity-30 text-primary" />
                   <p className="font-semibold text-on-surface">No new notifications</p>
                   <p className="text-[10px] text-on-surface-variant mt-0.5">
-                    WFH requests, attendance regularisations, leave approvals, and task alerts will appear here.
+                    WFH requests, attendance regularisations, leave approvals, employee queries, and task alerts will appear here.
                   </p>
                 </div>
               ) : (
@@ -571,6 +724,8 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
                         ? 'bg-amber-100 text-amber-800 border-amber-200'
                         : n.badge === 'LEAVE'
                         ? 'bg-purple-100 text-purple-800 border-purple-200'
+                        : n.badge === 'QUERY'
+                        ? 'bg-teal-100 text-teal-800 border-teal-200'
                         : 'bg-surface-container-high text-primary border-surface-container-highest';
 
                     return (
@@ -600,6 +755,7 @@ export const TopNav: React.FC<TopNavProps> = ({ onToggleMobileMenu }) => {
                           <div className="flex items-center gap-1.5 min-w-0">
                             {n.badge === 'WFH' && <Home className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                             {n.badge === 'LEAVE' && <Calendar className="w-3.5 h-3.5 text-purple-600 shrink-0" />}
+                            {n.badge === 'QUERY' && <MessageSquareText className="w-3.5 h-3.5 text-teal-600 shrink-0" />}
                             <span className="text-xs font-bold text-primary truncate">{n.title}</span>
                           </div>
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${badgeStyle}`}>

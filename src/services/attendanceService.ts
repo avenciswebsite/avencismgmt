@@ -1289,8 +1289,13 @@ export const attendanceService = {
     newStatus: string;
     updatedAt: string;
   }>> {
-    if (callerScope?.role && callerScope.role !== 'super_admin') {
-      return errorResponse(createPermissionError('Only Avencis Super Admins can apply Master Panel attendance overrides.'));
+    if (
+      callerScope?.role &&
+      !['super_admin', 'client_admin', 'hr_admin', 'client_manager', 'location_manager'].includes(callerScope.role)
+    ) {
+      return errorResponse(
+        createPermissionError('Only authorized Managers or Avencis Super Admins can edit attendance on the Master Panel.')
+      );
     }
     if (!payload.employeeId || !payload.date) {
       return errorResponse(createValidationError('Employee ID and date are required.'));
